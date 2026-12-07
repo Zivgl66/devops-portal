@@ -12,12 +12,16 @@ import {
   ErrorBanner,
   Field,
   Input,
+  ListFooter,
+  ListSummary,
   PageHeader,
+  SearchInput,
   Select,
   Spinner,
   Textarea,
 } from "../../components/ui";
 import { ApiError, jsonBody } from "../../lib/api";
+import { useClientList } from "../../lib/lists";
 
 type Source = "manual" | "runbook" | "doc" | "service_note";
 
@@ -79,6 +83,7 @@ export function MemoryPage() {
   }
 
   const counts = memory.data?.counts ?? {};
+  const list = useClientList(memory.data?.items, (m) => [m.title, m.content, m.fix, SOURCE_LABEL[m.source]]);
   return (
     <>
       <PageHeader
@@ -102,6 +107,8 @@ export function MemoryPage() {
               </Badge>
             ))}
           </div>
+          <SearchInput value={list.query} onChange={list.setQuery} placeholder="Search title / content / kind…" label="Search memory" />
+          <ListSummary shown={list.visible.length} total={list.total} noun="entries" pageSize={list.pageSize} onPageSize={list.setPageSize} />
           {memory.data?.items.length === 0 ? (
             <Card>
               <EmptyState icon={Brain} title="Nothing added yet">
@@ -110,7 +117,7 @@ export function MemoryPage() {
             </Card>
           ) : (
             <div className="space-y-3">
-              {memory.data?.items.map((item) => (
+              {list.visible.map((item) => (
                 <Card key={item.id} className="p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -146,6 +153,7 @@ export function MemoryPage() {
               ))}
             </div>
           )}
+          <ListFooter page={list.page} pageSize={list.pageSize} total={list.total} onPage={list.setPage} />
         </>
       )}
       {editing && (

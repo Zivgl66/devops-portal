@@ -1,4 +1,12 @@
-import { LoaderCircle, TriangleAlert, X, type LucideIcon } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  LoaderCircle,
+  Search,
+  TriangleAlert,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import {
   useEffect,
   useId,
@@ -11,6 +19,7 @@ import {
 } from "react";
 
 import { cn } from "../lib/cn";
+import { PAGE_SIZES, pageCount, rangeText, summaryText } from "../lib/lists";
 import { ROLE_LABEL } from "../lib/roles";
 import {
   PRIORITY_META,
@@ -97,7 +106,7 @@ export function PageHeader({
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
+        <h1 className="text-3xl font-bold tracking-tight text-slate-900">{title}</h1>
         {subtitle && <div className="mt-1 text-sm text-slate-600">{subtitle}</div>}
       </div>
       {actions && <div className="flex shrink-0 gap-2">{actions}</div>}
@@ -415,7 +424,7 @@ export function Dialog({
       ref={ref}
       onClose={onClose}
       onCancel={onClose}
-      className="m-auto w-full max-w-lg rounded-xl bg-white p-0 shadow-xl backdrop:bg-slate-900/40"
+      className="m-auto w-full max-w-lg rounded-xl bg-white p-0 shadow-xl backdrop:bg-black/60"
     >
       {open && (
         <div>
@@ -440,4 +449,147 @@ export function Dialog({
       )}
     </dialog>
   );
+}
+
+// --- lists: search, "X of Y", tables, footer ---------------------------------------------------
+
+/** The wide search bar above a list. */
+export function SearchInput({
+  value,
+  onChange,
+  placeholder = "Search…",
+  label = "Search",
+  className,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <div className={cn("relative", className)}>
+      <Search
+        className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-slate-400"
+        aria-hidden
+      />
+      <input
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={label}
+        className={cn(CONTROL, "py-2.5 pl-10")}
+      />
+    </div>
+  );
+}
+
+/** "3 of 3 items" on the left, "Show: [25 ▾]" on the right. */
+export function ListSummary({
+  shown,
+  total,
+  noun = "items",
+  pageSize,
+  onPageSize,
+  children,
+}: {
+  shown: number;
+  total: number;
+  noun?: string;
+  pageSize: number;
+  onPageSize: (n: number) => void;
+  children?: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div className="mt-4 mb-2 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-500">
+      <span data-testid="list-summary">{summaryText(shown, total, noun)}</span>
+      <div className="flex items-center gap-3">
+        {children}
+        <label htmlFor={id} className="flex items-center gap-2">
+          Show:
+          <select
+            id={id}
+            value={pageSize}
+            onChange={(e) => onPageSize(Number(e.target.value))}
+            className="rounded-md border-0 bg-white py-1 pr-7 pl-2 text-sm text-slate-800 ring-1 ring-slate-300 ring-inset focus:ring-2 focus:ring-brand-600 focus:outline-none"
+          >
+            {PAGE_SIZES.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/** "Showing 1–25 of 132" with previous/next. */
+export function ListFooter({
+  page,
+  pageSize,
+  total,
+  onPage,
+}: {
+  page: number;
+  pageSize: number;
+  total: number;
+  onPage: (page: number) => void;
+}) {
+  const pages = pageCount(total, pageSize);
+  return (
+    <div className="mt-3 flex items-center justify-between text-sm text-slate-500">
+      <span data-testid="list-footer">{rangeText(page, pageSize, total)}</span>
+      {pages > 1 && (
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+            <ChevronLeft className="size-4" aria-hidden /> Previous
+          </Button>
+          <span className="tabular-nums">
+            {page} / {pages}
+          </span>
+          <Button variant="ghost" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>
+            Next <ChevronRight className="size-4" aria-hidden />
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A table inside a rounded, faintly bordered container: small uppercase muted headers, thin
+ * row dividers, no stripes. Rows go in as children (<tr>...). */
+export function DataTable({
+  head,
+  children,
+  className,
+}: {
+  head: ReactNode[];
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("overflow-x-auto rounded-xl bg-white ring-1 ring-slate-200", className)}>
+      <table className="data-table min-w-full text-sm">
+        <thead>
+          <tr>
+            {head.map((h, i) => (
+              <th key={i} scope="col">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+/** A ticket key or other id, in monospace. */
+export function KeyText({ children, className }: { children: ReactNode; className?: string }) {
+  return <span className={cn("font-mono text-[13px] font-semibold text-slate-900", className)}>{children}</span>;
 }

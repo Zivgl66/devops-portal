@@ -4,9 +4,9 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -68,11 +68,40 @@ def _user_row(u: User) -> UserRow:
     )
 
 
+class UserPage(BaseModel):
+    items: list[UserRow]
+    total: int
+    page: int
+    page_size: int
+
+
 @router.get("/users")
-async def list_users(_: AdminDep, session: SessionDep) -> list[UserRow]:
-    """Everyone who has signed in, most recently seen first."""
-    users = await session.scalars(select(User).order_by(User.last_seen_at.desc()))
-    return [_user_row(u) for u in users.unique()]
+async def list_users(
+    _: AdminDep,
+    session: SessionDep,
+    q: str | None = Query(None, max_length=200),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100),
+) -> UserPage:
+    """Everyone who has signed in, most recently seen first; `q` matches name, email or team."""
+    query = select(User).outerjoin(Team, Team.id == User.team_id)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        query = query.where(
+            or_(User.display_name.ilike(like), User.email.ilike(like), Team.name.ilike(like))
+        )
+    total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    users = await session.scalars(
+        query.order_by(User.last_seen_at.desc(), User.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    return UserPage(
+        items=[_user_row(u) for u in users.unique()],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 
 class UserUpdate(BaseModel):

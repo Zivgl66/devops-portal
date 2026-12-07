@@ -12,10 +12,12 @@ import {
   Field,
   Input,
   PageHeader,
+  SearchInput,
   Select,
   Spinner,
 } from "../../components/ui";
 import { ApiError, jsonBody } from "../../lib/api";
+import { matches, summaryText } from "../../lib/lists";
 import {
   formFields,
   groupConnectors,
@@ -69,7 +71,18 @@ export function ConnectorsPage() {
   }
 
   const typeOf = (name: string) => types.data?.find((t) => t.type === name);
-  const groups = catalog.data && list.data ? groupConnectors(catalog.data, list.data) : null;
+  const [query, setQuery] = useState("");
+  const all = catalog.data && list.data ? groupConnectors(catalog.data, list.data) : null;
+  const groups = all
+    ?.map((g) => ({
+      ...g,
+      items: g.items.filter((i) =>
+        matches(query, i.type, i.label, i.description, g.label, ...i.connectors.map((c) => c.name)),
+      ),
+    }))
+    .filter((g) => g.items.length > 0);
+  const typeCount = all?.reduce((n, g) => n + g.items.length, 0) ?? 0;
+  const shownCount = groups?.reduce((n, g) => n + g.items.length, 0) ?? 0;
   const error = list.error ?? catalog.error;
 
   return (
@@ -79,6 +92,10 @@ export function ConnectorsPage() {
         subtitle="Every integration the portal talks to, grouped by kind. Connectors from the Helm chart are managed in Git and read-only here; secrets are never shown. Planned ones show what's coming."
       />
       {error && <ErrorBanner>{error.message}</ErrorBanner>}
+      <SearchInput value={query} onChange={setQuery} placeholder="Search type / name / category…" label="Search connectors" />
+      <p className="mt-4 mb-4 text-sm text-slate-500" data-testid="list-summary">
+        {summaryText(shownCount, typeCount, "connector types")} · {list.data?.length ?? 0} configured
+      </p>
       {!groups ? (
         <Spinner />
       ) : (

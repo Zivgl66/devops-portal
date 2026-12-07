@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Inbox, Search, SquarePlus } from "lucide-react";
+import { Inbox, SquarePlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
@@ -8,17 +8,22 @@ import {
   Avatar,
   Button,
   Card,
+  DataTable,
   EmptyState,
   ErrorBanner,
-  Input,
+  KeyText,
+  ListFooter,
+  ListSummary,
   PageHeader,
   PriorityBadge,
+  SearchInput,
   Select,
   Spinner,
   StatusBadge,
   Tabs,
   TypeChip,
 } from "../components/ui";
+import { PAGE_SIZES } from "../lib/lists";
 import { useTicketCounts, useTicketList, useTicketTypes } from "../lib/queries";
 import { PRIORITY_META, STATUS_META, timeAgo } from "../lib/tickets";
 import type { Priority, Status, TicketSummary } from "../lib/types";
@@ -86,13 +91,14 @@ function TicketListPage({ mode }: { mode: Mode }) {
 
   const apiParams = new URLSearchParams({ scope: tab.scope, sort: mode === "queue" ? "priority" : "updated" });
   if (status && status !== "any") apiParams.set("status", status);
+  const pageSize = Number(params.get("size")) || PAGE_SIZES[0];
+  apiParams.set("page_size", String(pageSize));
   for (const key of ["type", "priority", "q", "page"]) {
     const value = params.get(key);
     if (value) apiParams.set(key, value);
   }
   const list = useTicketList(apiParams);
   const page = list.data?.page ?? 1;
-  const pages = list.data ? Math.max(1, Math.ceil(list.data.total / list.data.page_size)) : 1;
 
   return (
     <>
@@ -120,20 +126,14 @@ function TicketListPage({ mode }: { mode: Mode }) {
         tabs={tabs}
       />
 
-      <div className="my-4 flex flex-wrap gap-2">
-        <div className="relative min-w-[14rem] flex-1">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400"
-            aria-hidden
-          />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search titles and descriptions, or type a ticket number"
-            className="pl-9"
-            aria-label="Search tickets"
-          />
-        </div>
+      <SearchInput
+        className="mt-4"
+        value={search}
+        onChange={setSearch}
+        placeholder="Search key / title / description…"
+        label="Search tickets"
+      />
+      <div className="mt-3 flex flex-wrap gap-2">
         <Select
           value={status || "any"}
           onChange={(e) => update({ status: e.target.value, page: null })}
@@ -178,12 +178,19 @@ function TicketListPage({ mode }: { mode: Mode }) {
       </div>
 
       {list.isError && <ErrorBanner>{list.error.message}</ErrorBanner>}
-      <Card className="overflow-hidden">
-        {list.isPending ? (
-          <div className="p-6">
-            <Spinner />
-          </div>
-        ) : list.data && list.data.items.length === 0 ? (
+      <ListSummary
+        shown={list.data?.items.length ?? 0}
+        total={list.data?.total ?? 0}
+        noun="tickets"
+        pageSize={pageSize}
+        onPageSize={(n) => update({ size: n === PAGE_SIZES[0] ? null : String(n), page: null })}
+      />
+      {list.isPending ? (
+        <Card className="p-6">
+          <Spinner />
+        </Card>
+      ) : list.data && list.data.items.length === 0 ? (
+        <Card>
           <EmptyState icon={Inbox} title="No tickets here">
             {params.get("q") || params.get("type") || params.get("priority")
               ? "Nothing matches these filters."
@@ -191,25 +198,17 @@ function TicketListPage({ mode }: { mode: Mode }) {
                 ? "Nothing waiting. Nice."
                 : "When you open a request it shows up here."}
           </EmptyState>
-        ) : (
-          <TicketTable tickets={list.data?.items ?? []} mode={mode} />
-        )}
-      </Card>
-
-      {list.data && list.data.total > list.data.page_size && (
-        <div className="mt-4 flex items-center justify-between text-sm text-slate-600">
-          <span>
-            {list.data.total} tickets · page {page} of {pages}
-          </span>
-          <div className="flex gap-2">
-            <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => update({ page: String(page - 1) })}>
-              <ChevronLeft className="size-4" aria-hidden /> Previous
-            </Button>
-            <Button variant="secondary" size="sm" disabled={page >= pages} onClick={() => update({ page: String(page + 1) })}>
-              Next <ChevronRight className="size-4" aria-hidden />
-            </Button>
-          </div>
-        </div>
+        </Card>
+      ) : (
+        <TicketTable tickets={list.data?.items ?? []} mode={mode} />
+      )}
+      {list.data && (
+        <ListFooter
+          page={page}
+          pageSize={list.data.page_size}
+          total={list.data.total}
+          onPage={(p) => update({ page: p === 1 ? null : String(p) })}
+        />
       )}
     </>
   );
@@ -217,71 +216,55 @@ function TicketListPage({ mode }: { mode: Mode }) {
 
 export function TicketTable({ tickets, mode }: { tickets: TicketSummary[]; mode: Mode }) {
   const navigate = useNavigate();
+  const head = ["ID", "Description", "Priority", ...(mode === "queue" ? ["SLA"] : []),
+    mode === "queue" ? "Requester" : "Assignee", "Updated"];  // prettier-ignore
   return (
-    <div className="overflow-x-auto">
-      <table className="min-w-full text-sm">
-        <thead className="bg-slate-50 text-left text-xs font-medium tracking-wide text-slate-500 uppercase">
-          <tr>
-            <th className="px-5 py-3">Ticket</th>
-            <th className="px-3 py-3">Status</th>
-            <th className="px-3 py-3">Priority</th>
-            {mode === "queue" && <th className="px-3 py-3">SLA</th>}
-            <th className="px-3 py-3">{mode === "queue" ? "Requester" : "Assignee"}</th>
-            <th className="px-5 py-3 text-right">Updated</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">
-          {tickets.map((t) => {
-            const person = mode === "queue" ? t.requester : t.assignee;
-            return (
-              <tr
-                key={t.id}
-                onClick={() => navigate(`/tickets/${t.key}`)}
-                className="cursor-pointer transition-colors hover:bg-slate-50"
+    <DataTable head={head}>
+      {tickets.map((t) => {
+        const person = mode === "queue" ? t.requester : t.assignee;
+        return (
+          <tr key={t.id} onClick={() => navigate(`/tickets/${t.key}`)} className="cursor-pointer">
+            <td className="whitespace-nowrap">
+              <div className="flex items-center gap-2">
+                <KeyText>{t.key}</KeyText>
+                <StatusBadge status={t.status} />
+              </div>
+            </td>
+            <td className="max-w-md">
+              <Link
+                to={`/tickets/${t.key}`}
+                onClick={(e) => e.stopPropagation()}
+                className="font-medium text-slate-900 hover:text-brand-700"
               >
-                <td className="max-w-md px-5 py-3">
-                  <Link
-                    to={`/tickets/${t.key}`}
-                    onClick={(e) => e.stopPropagation()}
-                    className="font-medium text-slate-900 hover:text-brand-800"
-                  >
-                    {t.title}
-                  </Link>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <span className="font-mono">{t.key}</span>
-                    <TypeChip type={t.type} />
-                    {mode === "queue" && t.team && <span>· {t.team.name}</span>}
-                  </div>
-                </td>
-                <td className="px-3 py-3">
-                  <StatusBadge status={t.status} />
-                </td>
-                <td className="px-3 py-3">
-                  <PriorityBadge priority={t.priority} />
-                </td>
-                {mode === "queue" && (
-                  <td className="px-3 py-3 whitespace-nowrap">
-                    <SlaBadge sla={t.sla} />
-                  </td>
-                )}
-                <td className="px-3 py-3">
-                  {person ? (
-                    <span className="flex items-center gap-2 whitespace-nowrap text-slate-700">
-                      <Avatar name={person.name} size="sm" />
-                      {person.name}
-                    </span>
-                  ) : (
-                    <span className="text-slate-400">{mode === "queue" ? "—" : "Not assigned yet"}</span>
-                  )}
-                </td>
-                <td className="px-5 py-3 text-right whitespace-nowrap text-slate-500">
-                  {timeAgo(t.updated_at)}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                {t.title}
+              </Link>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <TypeChip type={t.type} />
+                {mode === "queue" && t.team && <span>{t.team.name}</span>}
+              </div>
+            </td>
+            <td>
+              <PriorityBadge priority={t.priority} />
+            </td>
+            {mode === "queue" && (
+              <td className="whitespace-nowrap">
+                <SlaBadge sla={t.sla} />
+              </td>
+            )}
+            <td>
+              {person ? (
+                <span className="flex items-center gap-2 whitespace-nowrap text-slate-700">
+                  <Avatar name={person.name} size="sm" />
+                  {person.name}
+                </span>
+              ) : (
+                <span className="text-slate-400">{mode === "queue" ? "—" : "Not assigned yet"}</span>
+              )}
+            </td>
+            <td className="whitespace-nowrap text-slate-500">{timeAgo(t.updated_at)}</td>
+          </tr>
+        );
+      })}
+    </DataTable>
   );
 }

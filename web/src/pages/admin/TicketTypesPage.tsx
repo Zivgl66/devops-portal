@@ -3,7 +3,8 @@ import { Plus } from "lucide-react";
 import { Link } from "react-router";
 
 import { useApi } from "../../auth/useMe";
-import { Badge, Button, PageHeader, Spinner, TypeIcon } from "../../components/ui";
+import { Badge, Button, ListFooter, ListSummary, PageHeader, SearchInput, Spinner, TypeIcon } from "../../components/ui";
+import { useClientList } from "../../lib/lists";
 import type { TicketTypeAdmin } from "../../lib/types";
 
 export function TicketTypesPage() {
@@ -12,6 +13,7 @@ export function TicketTypesPage() {
     queryKey: ["admin", "ticket-types"],
     queryFn: () => api<TicketTypeAdmin[]>("/api/admin/ticket-types"),
   });
+  const list = useClientList(types.data, (t) => [t.name, t.key, t.description]);
 
   return (
     <>
@@ -26,11 +28,13 @@ export function TicketTypesPage() {
           </Link>
         }
       />
+      <SearchInput value={list.query} onChange={list.setQuery} placeholder="Search name / key / description…" label="Search ticket types" />
+      <ListSummary shown={list.visible.length} total={list.total} noun="types" pageSize={list.pageSize} onPageSize={list.setPageSize} />
       {types.isPending ? (
         <Spinner />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {types.data?.map((t) => (
+          {list.visible.map((t) => (
             <Link
               key={t.id}
               to={`/admin/ticket-types/${t.id}`}
@@ -55,6 +59,7 @@ export function TicketTypesPage() {
           ))}
         </div>
       )}
+      <ListFooter page={list.page} pageSize={list.pageSize} total={list.total} onPage={list.setPage} />
     </>
   );
 }

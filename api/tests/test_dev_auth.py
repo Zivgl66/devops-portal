@@ -55,8 +55,15 @@ async def test_admin_users_requires_admin(client):
         resp = await client.get("/api/admin/users", headers=await dev_headers(client, persona))
         assert resp.status_code == 403, persona
     # the two rejected callers still got a user row when they authenticated
-    rows = (await client.get("/api/admin/users", headers=admin)).json()
-    assert {r["name"] for r in rows} == {"Ada Admin", "Cole Contributor", "Uma User"}
+    page = (await client.get("/api/admin/users", headers=admin)).json()
+    assert page["total"] == 3 and page["page"] == 1 and page["page_size"] == 25
+    assert {r["name"] for r in page["items"]} == {"Ada Admin", "Cole Contributor", "Uma User"}
+    # search by name, email or team, and page through
+    found = (await client.get("/api/admin/users", headers=admin, params={"q": "payments"})).json()
+    assert [r["name"] for r in found["items"]] == ["Uma User"]
+    small = (await client.get("/api/admin/users", headers=admin,
+                              params={"page": 2, "page_size": 2})).json()  # fmt: skip
+    assert small["total"] == 3 and len(small["items"]) == 1
 
 
 async def test_repeat_requests_keep_one_user_row(client, connection):

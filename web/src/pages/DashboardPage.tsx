@@ -59,21 +59,22 @@ import {
 import { PRIORITY_META } from "../lib/tickets";
 import type { Priority, Status } from "../lib/types";
 
-// Chart colors (validated with the dataviz palette checks): two categorical series, a
-// single-series brand color, and a one-hue ramp for priority (P1 darkest).
-const SERIES_1 = "#2a78d6";
-const SERIES_2 = "#eb6834";
-const SINGLE = "#0d9488";
+// Chart colors are CSS variables (src/styles.css) so they follow the theme. Validated with the
+// dataviz palette checks for both surfaces: two categorical series, a single-series brand color,
+// and a one-hue ramp for priority (P1 most prominent).
+const SERIES_1 = "var(--chart-1)";
+const SERIES_2 = "var(--chart-2)";
+const SINGLE = "var(--chart-single)";
 const PRIORITY_RAMP: Record<Priority, string> = {
-  P1: "#0b3a75",
-  P2: "#1f62b8",
-  P3: "#4f94e3",
-  P4: "#8fbcef",
+  P1: "var(--chart-p1)",
+  P2: "var(--chart-p2)",
+  P3: "var(--chart-p3)",
+  P4: "var(--chart-p4)",
 };
-const GRID = "#e2e8f0";
-const AXIS = { fontSize: 12, fill: "#64748b" };
+const GRID = "var(--chart-grid)";
+const AXIS = { fontSize: 12, fill: "var(--chart-axis)" };
 // legend text stays in ink; the swatch next to it carries the series color
-const legendText = (value: string) => <span style={{ color: "#475569" }}>{value}</span>;
+const legendText = (value: string) => <span style={{ color: "var(--chart-legend)" }}>{value}</span>;
 
 type SectionName = "volume" | "why" | "speed" | "people" | "ai";
 
@@ -714,7 +715,7 @@ function HBars({ rows, unit }: { rows: Count[]; unit: string }) {
         <CartesianGrid horizontal={false} stroke={GRID} />
         <XAxis type="number" allowDecimals={unit === "hours"} tick={AXIS} axisLine={false} tickLine={false} />
         <YAxis type="category" dataKey="label" width={140} tick={AXIS} axisLine={false} tickLine={false} />
-        <Tooltip cursor={{ fill: "#f1f5f9" }} formatter={(v) => [`${v} ${unit}`, ""]} separator="" />
+        <Tooltip cursor={{ fill: "var(--chart-cursor)" }} formatter={(v) => [`${v} ${unit}`, ""]} separator="" />
         <Bar dataKey="count" fill={SINGLE} barSize={14} radius={[0, 4, 4, 0]} />
       </BarChart>
     </ResponsiveContainer>
@@ -729,7 +730,7 @@ function VBars({ rows, unit }: { rows: Count[]; unit: string }) {
         <CartesianGrid vertical={false} stroke={GRID} />
         <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} />
         <YAxis allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
-        <Tooltip cursor={{ fill: "#f1f5f9" }} formatter={(v) => [`${v} ${unit}`, ""]} separator="" />
+        <Tooltip cursor={{ fill: "var(--chart-cursor)" }} formatter={(v) => [`${v} ${unit}`, ""]} separator="" />
         <Bar dataKey="count" fill={SINGLE} barSize={28} radius={[4, 4, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
@@ -824,7 +825,7 @@ function SlaChart({ data }: { data: Speed }) {
           <XAxis dataKey="priority" tick={AXIS} axisLine={false} tickLine={false} />
           <YAxis domain={[0, 100]} unit="%" tick={AXIS} axisLine={false} tickLine={false} />
           <Tooltip
-            cursor={{ fill: "#f1f5f9" }}
+            cursor={{ fill: "var(--chart-cursor)" }}
             formatter={(v) => (v === null || v === undefined ? "—" : `${v}%`)}
           />
           <Legend wrapperStyle={{ fontSize: 12 }} formatter={legendText} />
@@ -880,7 +881,7 @@ function LoadChart({ data }: { data: People }) {
         <CartesianGrid horizontal={false} stroke={GRID} />
         <XAxis type="number" allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
         <YAxis type="category" dataKey="assignee" width={140} tick={AXIS} axisLine={false} tickLine={false} />
-        <Tooltip cursor={{ fill: "#f1f5f9" }} />
+        <Tooltip cursor={{ fill: "var(--chart-cursor)" }} />
         <Legend wrapperStyle={{ fontSize: 12 }} formatter={legendText} />
         {(["P1", "P2", "P3", "P4"] as Priority[]).map((p, i, all) => (
           <Bar
@@ -889,7 +890,7 @@ function LoadChart({ data }: { data: People }) {
             name={`${p} · ${PRIORITY_META[p].label}`}
             stackId="load"
             fill={PRIORITY_RAMP[p]}
-            stroke="#ffffff"
+            stroke="var(--chart-gap)"
             strokeWidth={1}
             barSize={16}
             radius={i === all.length - 1 ? [0, 4, 4, 0] : undefined}

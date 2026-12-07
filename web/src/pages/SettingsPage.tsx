@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useApi, useMe } from "../auth/useMe";
 import { Badge, Card, CardHeader, ErrorBanner, PageHeader, RoleBadge, Spinner } from "../components/ui";
+import { type ThemePref, useTheme } from "../lib/theme";
 import type { EmailPref } from "../lib/types";
 
 export function SettingsPage() {
@@ -28,6 +29,7 @@ export function SettingsPage() {
     <>
       <PageHeader title="Settings" subtitle="Your profile and how the portal reaches you." />
       <div className="grid max-w-3xl gap-6">
+        <AppearanceCard />
         <Card>
           <CardHeader title="Profile" />
           <dl className="grid gap-4 p-5 text-sm sm:grid-cols-2">
@@ -97,5 +99,46 @@ export function SettingsPage() {
         </Card>
       </div>
     </>
+  );
+}
+
+
+const THEMES: { value: ThemePref; label: string; hint: string }[] = [
+  { value: "dark", label: "Dark", hint: "The default" },
+  { value: "light", label: "Light", hint: "Bright background" },
+  { value: "system", label: "System", hint: "Follows your device" },
+];
+
+function AppearanceCard() {
+  const { pref, setPref } = useTheme();
+  return (
+    <Card>
+      <CardHeader title="Appearance" />
+      <fieldset className="grid gap-3 p-5 sm:grid-cols-3">
+        <legend className="sr-only">Theme</legend>
+        {THEMES.map((t) => (
+          <label
+            key={t.value}
+            className={
+              "flex cursor-pointer items-start gap-3 rounded-lg p-3 ring-1 ring-inset " +
+              (pref === t.value ? "bg-brand-50 ring-brand-400" : "ring-slate-200 hover:bg-slate-100")
+            }
+          >
+            <input
+              type="radio"
+              name="theme"
+              value={t.value}
+              checked={pref === t.value}
+              onChange={() => setPref(t.value)}
+              className="mt-0.5 size-4 text-brand-700 focus:ring-brand-600"
+            />
+            <span className="text-sm">
+              <span className="block font-medium text-slate-900">{t.label}</span>
+              <span className="block text-xs text-slate-500">{t.hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+    </Card>
   );
 }

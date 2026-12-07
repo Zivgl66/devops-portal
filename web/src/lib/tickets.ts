@@ -21,9 +21,11 @@ import type { FieldDef, FieldValues, Priority, Status } from "./types";
 export type Tone = "slate" | "brand" | "violet" | "amber" | "sky" | "emerald" | "rose" | "orange";
 
 export const STATUS_META: Record<Status, { label: string; tone: Tone }> = {
+  // one mapping everywhere: new blue, triaged teal, in progress violet, waiting amber,
+  // resolved green, closed/duplicate grey, rejected red
   new: { label: "New", tone: "sky" },
-  triaged: { label: "Triaged", tone: "violet" },
-  in_progress: { label: "In progress", tone: "brand" },
+  triaged: { label: "Triaged", tone: "brand" },
+  in_progress: { label: "In progress", tone: "violet" },
   waiting_on_user: { label: "Waiting on requester", tone: "amber" },
   resolved: { label: "Resolved", tone: "emerald" },
   closed: { label: "Closed", tone: "slate" },

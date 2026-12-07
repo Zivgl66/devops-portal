@@ -7,15 +7,21 @@ import {
   Badge,
   Button,
   Card,
+  DataTable,
   Dialog,
   EmptyState,
   Field,
   Input,
+  KeyText,
+  ListFooter,
+  ListSummary,
   PageHeader,
+  SearchInput,
   Select,
   Spinner,
   Textarea,
 } from "../../components/ui";
+import { useClientList } from "../../lib/lists";
 import { ApiError, jsonBody } from "../../lib/api";
 import type { CategoryAdmin, ServiceAdmin, TeamRow } from "../../lib/types";
 
@@ -28,6 +34,7 @@ export function ServicesPage() {
     queryFn: () => api<ServiceAdmin[]>("/api/admin/services"),
   });
   const [editing, setEditing] = useState<ServiceAdmin | "new" | null>(null);
+  const list = useClientList(services.data, (s) => [s.name, s.description, s.owner_team?.name]);
 
   return (
     <>
@@ -40,47 +47,38 @@ export function ServicesPage() {
           </Button>
         }
       />
-      <Card className="overflow-hidden">
-        {services.isPending ? (
-          <div className="p-6">
-            <Spinner />
-          </div>
-        ) : services.data?.length === 0 ? (
+      <SearchInput value={list.query} onChange={list.setQuery} placeholder="Search name / description / owner team…" label="Search services" />
+      <ListSummary shown={list.visible.length} total={list.total} noun="services" pageSize={list.pageSize} onPageSize={list.setPageSize} />
+      {services.isPending ? (
+        <Card className="p-6">
+          <Spinner />
+        </Card>
+      ) : services.data?.length === 0 ? (
+        <Card>
           <EmptyState icon={Server} title="No services yet">
             Add the systems people usually ask about: CI, clusters, databases, shared tools.
           </EmptyState>
-        ) : (
-          <table className="min-w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-medium tracking-wide text-slate-500 uppercase">
-              <tr>
-                <th className="px-5 py-3">Service</th>
-                <th className="px-3 py-3">Owner team</th>
-                <th className="px-3 py-3">State</th>
-                <th className="px-5 py-3" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {services.data?.map((s) => (
-                <tr key={s.id}>
-                  <td className="px-5 py-3">
-                    <div className="font-medium text-slate-900">{s.name}</div>
-                    {s.description && <div className="text-xs text-slate-500">{s.description}</div>}
-                  </td>
-                  <td className="px-3 py-3 text-slate-700">{s.owner_team?.name ?? "—"}</td>
-                  <td className="px-3 py-3">
-                    {s.is_active ? <Badge tone="emerald">Active</Badge> : <Badge>Retired</Badge>}
-                  </td>
-                  <td className="px-5 py-3 text-right">
-                    <Button size="sm" variant="ghost" onClick={() => setEditing(s)}>
-                      <Pencil className="size-3.5" aria-hidden /> Edit
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
+        </Card>
+      ) : (
+        <DataTable head={["Service", "Owner team", "State", ""]}>
+          {list.visible.map((s) => (
+            <tr key={s.id}>
+              <td>
+                <KeyText>{s.name}</KeyText>
+                {s.description && <div className="mt-0.5 text-xs text-slate-500">{s.description}</div>}
+              </td>
+              <td className="text-slate-700">{s.owner_team?.name ?? "—"}</td>
+              <td>{s.is_active ? <Badge tone="emerald">Active</Badge> : <Badge>Retired</Badge>}</td>
+              <td className="text-right">
+                <Button size="sm" variant="ghost" onClick={() => setEditing(s)}>
+                  <Pencil className="size-3.5" aria-hidden /> Edit
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </DataTable>
+      )}
+      <ListFooter page={list.page} pageSize={list.pageSize} total={list.total} onPage={list.setPage} />
       {editing && <ServiceDialog service={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </>
   );
@@ -174,6 +172,7 @@ export function CategoriesPage() {
     queryFn: () => api<CategoryAdmin[]>("/api/admin/resolution-categories"),
   });
   const [editing, setEditing] = useState<CategoryAdmin | "new" | null>(null);
+  const cats = useClientList(categories.data, (c) => [c.name, c.description]);
 
   const toggle = useMutation({
     mutationFn: (c: CategoryAdmin) =>
@@ -198,32 +197,34 @@ export function CategoriesPage() {
           </Button>
         }
       />
-      <Card className="overflow-hidden">
-        {categories.isPending ? (
-          <div className="p-6">
-            <Spinner />
-          </div>
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {categories.data?.map((c) => (
-              <li key={c.id} className="flex items-center gap-4 px-5 py-3">
-                <div className="min-w-0 flex-1">
-                  <div className={c.is_active ? "text-sm font-medium text-slate-900" : "text-sm text-slate-400 line-through"}>
-                    {c.name}
-                  </div>
-                  {c.description && <div className="text-xs text-slate-500">{c.description}</div>}
-                </div>
+      <SearchInput value={cats.query} onChange={cats.setQuery} placeholder="Search name / description…" label="Search categories" />
+      <ListSummary shown={cats.visible.length} total={cats.total} noun="categories" pageSize={cats.pageSize} onPageSize={cats.setPageSize} />
+      {categories.isPending ? (
+        <Card className="p-6">
+          <Spinner />
+        </Card>
+      ) : (
+        <DataTable head={["Category", "State", ""]}>
+          {cats.visible.map((c) => (
+            <tr key={c.id}>
+              <td>
+                <div className={c.is_active ? "font-medium text-slate-900" : "text-slate-400 line-through"}>{c.name}</div>
+                {c.description && <div className="mt-0.5 text-xs text-slate-500">{c.description}</div>}
+              </td>
+              <td>{c.is_active ? <Badge tone="emerald">Active</Badge> : <Badge>Retired</Badge>}</td>
+              <td className="text-right whitespace-nowrap">
                 <Button size="sm" variant="ghost" onClick={() => setEditing(c)}>
                   <Pencil className="size-3.5" aria-hidden /> Edit
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => toggle.mutate(c)}>
+                <Button size="sm" variant="secondary" className="ml-2" onClick={() => toggle.mutate(c)}>
                   {c.is_active ? "Retire" : "Restore"}
                 </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+              </td>
+            </tr>
+          ))}
+        </DataTable>
+      )}
+      <ListFooter page={cats.page} pageSize={cats.pageSize} total={cats.total} onPage={cats.setPage} />
       {editing && <CategoryDialog category={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </>
   );

@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Users } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useApi } from "../auth/useMe";
 import {
@@ -8,26 +8,55 @@ import {
   Button,
   Card,
   CardHeader,
+  DataTable,
   Dialog,
   EmptyState,
   ErrorBanner,
   Field,
   Input,
+  ListFooter,
+  ListSummary,
   PageHeader,
   RoleBadge,
+  SearchInput,
   Select,
   Spinner,
 } from "../components/ui";
 import { ApiError, jsonBody } from "../lib/api";
+import { PAGE_SIZES } from "../lib/lists";
 import { timeAgo } from "../lib/tickets";
 import type { TeamRow, UserRow } from "../lib/types";
 
 const AUTO = "__auto__";
 
+interface UserPage {
+  items: UserRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 export function AdminUsersPage() {
   const api = useApi();
   const queryClient = useQueryClient();
-  const users = useQuery({ queryKey: ["admin", "users"], queryFn: () => api<UserRow[]>("/api/admin/users") });
+  const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
+  useEffect(() => {
+    const handle = setTimeout(() => {
+      setSearch(q.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(handle);
+  }, [q]);
+  const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  if (search) params.set("q", search);
+  const users = useQuery({
+    queryKey: ["admin", "users", params.toString()],
+    queryFn: () => api<UserPage>(`/api/admin/users?${params}`),
+    placeholderData: keepPreviousData,
+  });
   const teams = useQuery({ queryKey: ["admin", "teams"], queryFn: () => api<TeamRow[]>("/api/admin/teams") });
   const [teamDialog, setTeamDialog] = useState<TeamRow | "new" | null>(null);
 
@@ -48,77 +77,79 @@ export function AdminUsersPage() {
       {update.error && <ErrorBanner>{update.error.message}</ErrorBanner>}
 
       <div className="grid gap-6 xl:grid-cols-3">
-        <Card className="overflow-hidden xl:col-span-2">
-          <CardHeader title="People who have signed in" />
+        <div className="min-w-0 xl:col-span-2">
+          <SearchInput value={q} onChange={setQ} placeholder="Search name / email / team…" label="Search people" />
+          <ListSummary
+            shown={users.data?.items.length ?? 0}
+            total={users.data?.total ?? 0}
+            noun="people"
+            pageSize={pageSize}
+            onPageSize={(n) => {
+              setPageSize(n);
+              setPage(1);
+            }}
+          />
           {users.isPending && (
-            <div className="p-6">
+            <Card className="p-6">
               <Spinner />
-            </div>
+            </Card>
           )}
-          {users.isError && <p className="p-6 text-sm text-rose-700">{users.error.message}</p>}
-          {users.data?.length === 0 && <EmptyState icon={Users} title="Nobody has signed in yet" />}
-          {users.data && users.data.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <thead className="bg-slate-50 text-left text-xs font-medium tracking-wide text-slate-500 uppercase">
-                  <tr>
-                    <th className="px-5 py-3">Name</th>
-                    <th className="px-3 py-3">Role</th>
-                    <th className="px-3 py-3">Team</th>
-                    <th className="px-3 py-3">Last seen</th>
-                    <th className="px-5 py-3 text-right">Access</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {users.data.map((u) => (
-                    <tr key={u.id} className={u.is_active ? undefined : "bg-slate-50 text-slate-400"}>
-                      <td className="px-5 py-3">
-                        <div className="font-medium text-slate-900">{u.name}</div>
-                        <div className="text-xs text-slate-500">{u.email}</div>
-                      </td>
-                      <td className="px-3 py-3">
-                        <RoleBadge role={u.role} />
-                      </td>
-                      <td className="px-3 py-3">
-                        <Select
-                          aria-label={`Team for ${u.name}`}
-                          className="min-w-[10rem] py-1.5"
-                          value={u.team_locked ? (u.team?.id ?? "") : AUTO}
-                          onChange={(e) =>
-                            update.mutate({
-                              id: u.id,
-                              body: e.target.value === AUTO ? { team_auto: true } : { team_id: e.target.value || null },
-                            })
-                          }
-                        >
-                          <option value={AUTO}>From directory{!u.team_locked && u.team ? `: ${u.team.name}` : ""}</option>
-                          <option value="">No team</option>
-                          {teams.data?.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.name}
-                            </option>
-                          ))}
-                        </Select>
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap text-slate-600">{timeAgo(u.last_seen_at)}</td>
-                      <td className="px-5 py-3 text-right">
-                        {u.is_active ? (
-                          <Button size="sm" variant="ghost" onClick={() => update.mutate({ id: u.id, body: { is_active: false } })}>
-                            Deactivate
-                          </Button>
-                        ) : (
-                          <Button size="sm" variant="secondary" onClick={() => update.mutate({ id: u.id, body: { is_active: true } })}>
-                            Reactivate
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          {users.isError && <ErrorBanner>{users.error.message}</ErrorBanner>}
+          {users.data?.items.length === 0 && (
+            <Card>
+              <EmptyState icon={Users} title={search ? "Nobody matches" : "Nobody has signed in yet"} />
+            </Card>
           )}
-        </Card>
+          {users.data && users.data.items.length > 0 && (
+            <DataTable head={["Name", "Role", "Team", "Last seen", "Access"]}>
+              {users.data.items.map((u) => (
+                <tr key={u.id} className={u.is_active ? undefined : "text-slate-400"}>
+                  <td>
+                    <div className="font-medium text-slate-900">{u.name}</div>
+                    <div className="text-xs text-slate-500">{u.email}</div>
+                  </td>
+                  <td>
+                    <RoleBadge role={u.role} />
+                  </td>
+                  <td>
+                    <Select
+                      aria-label={`Team for ${u.name}`}
+                      className="min-w-[10rem] py-1.5"
+                      value={u.team_locked ? (u.team?.id ?? "") : AUTO}
+                      onChange={(e) =>
+                        update.mutate({
+                          id: u.id,
+                          body: e.target.value === AUTO ? { team_auto: true } : { team_id: e.target.value || null },
+                        })
+                      }
+                    >
+                      <option value={AUTO}>From directory{!u.team_locked && u.team ? `: ${u.team.name}` : ""}</option>
+                      <option value="">No team</option>
+                      {teams.data?.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </td>
+                  <td className="whitespace-nowrap text-slate-500">{timeAgo(u.last_seen_at)}</td>
+                  <td className="text-right">
+                    {u.is_active ? (
+                      <Button size="sm" variant="ghost" onClick={() => update.mutate({ id: u.id, body: { is_active: false } })}>
+                        Deactivate
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="secondary" onClick={() => update.mutate({ id: u.id, body: { is_active: true } })}>
+                        Reactivate
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </DataTable>
+          )}
+          {users.data && <ListFooter page={page} pageSize={pageSize} total={users.data.total} onPage={setPage} />}
+        </div>
 
         <Card className="self-start">
           <CardHeader
