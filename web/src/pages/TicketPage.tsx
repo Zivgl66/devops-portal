@@ -20,6 +20,7 @@ import { Link, useLocation, useParams } from "react-router";
 import { useAuth } from "../auth/AuthContext";
 import { SlaCard } from "../components/Sla";
 import { useApi, useMe } from "../auth/useMe";
+import { KnowledgeCard } from "../components/KnowledgeCard";
 import {
   Avatar,
   Badge,
@@ -168,6 +169,9 @@ function TicketView({
         <div className="min-w-0 space-y-6 lg:col-span-2">
           <DetailsCard ticket={ticket} />
           {ticket.resolution && <ResolutionCard ticket={ticket} />}
+          {p.is_team && (ticket.status === "resolved" || ticket.status === "closed") && (
+            <KnowledgeCard ticketKey={ticket.key} />
+          )}
           <AttachmentsCard ticket={ticket} action={action} />
           <Activity ticket={ticket} />
           <Composer ticket={ticket} action={action} />
@@ -368,6 +372,14 @@ function describeEvent(item: ActivityItem): ReactNode {
       return <>The {d.clock === "response" ? "first-response" : "resolution"} SLA was {b("breached")}</>;
     case "jira_linked":
       return d.created ? <>{b(who)} created Jira issue {b(d.key)}</> : <>{b(who)} linked Jira issue {b(d.key)}</>;
+    case "ai_suggestion": {
+      const titles = ((d.entries as { title: string }[] | undefined) ?? []).map((e) => e.title);
+      return (
+        <>
+          {b(who)} saw known fixes first and still needed help{titles.length ? <>: {titles.join("; ")}</> : null}
+        </>
+      );
+    }
     case "jira_unlinked":
       return <>{b(who)} unlinked Jira issue {b(d.key)}</>;
     case "jira_status_changed":

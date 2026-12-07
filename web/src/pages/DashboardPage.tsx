@@ -45,6 +45,7 @@ import {
   presetOf,
   rangeFor,
   toParams,
+  type Ai,
   type Count,
   type DashboardFilters,
   type DashboardOptions,
@@ -74,7 +75,7 @@ const AXIS = { fontSize: 12, fill: "#64748b" };
 // legend text stays in ink; the swatch next to it carries the series color
 const legendText = (value: string) => <span style={{ color: "#475569" }}>{value}</span>;
 
-type SectionName = "volume" | "why" | "speed" | "people";
+type SectionName = "volume" | "why" | "speed" | "people" | "ai";
 
 function useSection<T>(name: SectionName, filters: DashboardFilters) {
   const api = useApi();
@@ -97,7 +98,8 @@ export function DashboardPage() {
   const why = useSection<Why>("why", filters);
   const speed = useSection<Speed>("speed", filters);
   const people = useSection<People>("people", filters);
-  const error = [volume, why, speed, people].find((q) => q.isError)?.error;
+  const ai = useSection<Ai>("ai", filters);
+  const error = [volume, why, speed, people, ai].find((q) => q.isError)?.error;
 
   return (
     <>
@@ -327,6 +329,71 @@ export function DashboardPage() {
           <Loading />
         )}
       </ChartCard>
+      <AiSection data={ai.data?.data} filters={filters} />
+    </>
+  );
+}
+
+// --- AI assistant ------------------------------------------------------------------------------
+
+const FEATURE_LABEL: Record<string, string> = {
+  chat: "Chat answers",
+  suggest: "Request-form lookups",
+  kb_draft: "Summary drafts",
+  ticket_draft: "Chat to ticket drafts",
+  embed: "Embeddings",
+};
+
+function AiSection({ data, filters }: { data?: Ai; filters: DashboardFilters }) {
+  const tiles = data
+    ? [
+        { label: "Known fixes shown", value: String(data.suggestions_shown), hint: "request-form lookups with a match" },
+        { label: "Deflections", value: String(data.deflections), hint: `"This solved it", no ticket filed` },
+        { label: "Deflection rate", value: percentText(data.deflection_rate), hint: `${data.escalated} still needed help` },
+        { label: "Chat questions", value: String(data.chat_questions), hint: `${data.chats} conversations` },
+        { label: "Answers rated helpful", value: percentText(data.helpful_rate), hint: `${data.rated_up} up · ${data.rated_down} down` },
+        { label: "Knowledge base", value: String(data.kb_approved), hint: `approved · ${data.kb_waiting_review} drafts to review` },
+      ]
+    : [];
+  return (
+    <>
+      <SectionTitle>AI assistant</SectionTitle>
+      {!data ? (
+        <Loading />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6" data-testid="ai-kpis">
+            {tiles.map((t) => (
+              <Card key={t.label} className="px-4 py-3">
+                <div className="text-xs font-medium text-slate-500">{t.label}</div>
+                <div className="mt-1 text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">{t.value}</div>
+                <div className="mt-0.5 truncate text-xs text-slate-500">{t.hint}</div>
+              </Card>
+            ))}
+          </div>
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <ChartCard title="Fixes that solved it" hint="Known fixes people said solved their problem." exportName="ai-top-fixes" filters={filters}>
+              <SimpleTable
+                empty="No deflections in this range yet."
+                head={["Known fix", "Times it solved it"]}
+                rows={data.top_fixes.map((f) => [f.title, f.count])}
+              />
+            </ChartCard>
+            <ChartCard title="LLM usage" hint="Calls and tokens per feature, for cost tracking." exportName="ai-usage" filters={filters}>
+              <SimpleTable
+                empty="No calls in this range."
+                head={["Feature", "Calls", "Input tokens", "Output tokens"]}
+                rows={data.usage.map((u) => [
+                  FEATURE_LABEL[u.feature] ?? u.feature,
+                  u.calls,
+                  u.input_tokens.toLocaleString(),
+                  u.output_tokens.toLocaleString(),
+                ])}
+              />
+            </ChartCard>
+          </div>
+        </>
+      )}
     </>
   );
 }

@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+
+import { applyEvent, parseSse, worthLookingUp, type ChatMessage } from "./assistant";
+import { formFields } from "./connectors";
+
+describe("parseSse", () => {
+  it("returns complete events and keeps the unfinished rest", () => {
+    const { events, rest } = parseSse(
+      'data: {"type":"session","session_id":"s1"}\n\ndata: {"type":"delta","text":"Hel"}\n\ndata: {"type":"del',
+    );
+    expect(events).toEqual([
+      { type: "session", session_id: "s1" },
+      { type: "delta", text: "Hel" },
+    ]);
+    expect(rest).toBe('data: {"type":"del');
+  });
+
+  it("handles CRLF and skips frames it can't read", () => {
+    const { events } = parseSse(': ping\r\n\r\ndata: nope\r\n\r\ndata: {"type":"done","message_id":7}\r\n\r\n');
+    expect(events).toEqual([{ type: "done", message_id: 7 }]);
+  });
+});
+
+describe("applyEvent", () => {
+  const blank: ChatMessage = { id: null, role: "assistant", content: "", rating: null, sources: [] };
+
+  it("builds the answer from deltas, then takes the saved id", () => {
+    let m = applyEvent(blank, { type: "delta", text: "Restart " });
+    m = applyEvent(m, { type: "delta", text: "the runner." });
+    m = applyEvent(m, { type: "done", message_id: 12 });
+    expect(m).toMatchObject({ content: "Restart the runner.", id: 12 });
+  });
+
+  it("lets the server replace a declined answer", () => {
+    const m = applyEvent({ ...blank, content: "partial" }, { type: "replace", text: "Please open a ticket." });
+    expect(m.content).toBe("Please open a ticket.");
+  });
+});
+
+describe("worthLookingUp", () => {
+  it("waits for enough text", () => {
+    expect(worthLookingUp("vpn", "")).toBe(false);
+    expect(worthLookingUp("Staging deploy hangs", "")).toBe(true);
+    expect(worthLookingUp("VPN", "it drops every few minutes since Monday")).toBe(true);
+  });
+});
+
+describe("formFields", () => {
+  it("turns a pydantic JSON schema into form fields", () => {
+    const fields = formFields({
+      properties: {
+        provider: { enum: ["litellm", "anthropic"], default: "litellm", description: "where" },
+        base_url: { type: "string", default: "" },
+        retries: { type: "integer", default: 2 },
+        verify_tls: { type: "boolean" },
+      },
+    });
+    expect(fields.map((f) => [f.key, f.kind, f.default])).toEqual([
+      ["provider", "enum", "litellm"],
+      ["base_url", "string", ""],
+      ["retries", "number", 2],
+      ["verify_tls", "boolean", false],
+    ]);
+    expect(fields[0]).toMatchObject({ options: ["litellm", "anthropic"], help: "where" });
+  });
+});

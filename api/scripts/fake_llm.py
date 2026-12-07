@@ -122,7 +122,7 @@ def _system(body: dict[str, Any]) -> str:
 
 
 def _line(text: str, label: str) -> str:
-    match = re.search(rf"^{label}:\s*(.*)$", text, re.MULTILINE | re.IGNORECASE)
+    match = re.search(rf"^{label}:[ \t]*(.*)$", text, re.MULTILINE | re.IGNORECASE)
     return match.group(1).strip() if match else ""
 
 

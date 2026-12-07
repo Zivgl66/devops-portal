@@ -10,6 +10,7 @@ import { ApiError } from "./lib/api";
 import type { Role } from "./lib/types";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
 import { CategoriesPage, ServicesPage } from "./pages/admin/CatalogPages";
+import { ConnectorsPage } from "./pages/admin/ConnectorsPage";
 import { SlaPage } from "./pages/admin/SlaPage";
 import { TicketTypeEditorPage } from "./pages/admin/TicketTypeEditor";
 import { TicketTypesPage } from "./pages/admin/TicketTypesPage";
@@ -82,6 +83,7 @@ function SignedInApp() {
           <Route path="admin/categories" element={only("admin", <CategoriesPage />)} />
           <Route path="admin/sla" element={only("admin", <SlaPage />)} />
           <Route path="admin/users" element={only("admin", <AdminUsersPage />)} />
+          <Route path="admin/connectors" element={only("admin", <ConnectorsPage />)} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

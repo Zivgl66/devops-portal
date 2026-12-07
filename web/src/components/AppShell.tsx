@@ -7,6 +7,7 @@ import {
   Inbox,
   LogOut,
   Menu,
+  Plug,
   Server,
   Settings,
   SquarePlus,
@@ -24,6 +25,7 @@ import { useMe } from "../auth/useMe";
 import { useNotificationStream } from "../lib/notifications";
 import { atLeast } from "../lib/roles";
 import type { Role } from "../lib/types";
+import { ChatWidget } from "./ChatWidget";
 import { NotificationBell } from "./NotificationBell";
 import { Avatar, Badge, BrandMark, RoleBadge } from "./ui";
 
@@ -57,6 +59,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { to: "/admin/categories", label: "Resolution categories", icon: CircleCheckBig, minRole: "admin" },
       { to: "/admin/sla", label: "SLA targets", icon: Timer, minRole: "admin" },
       { to: "/admin/users", label: "Users & teams", icon: Users, minRole: "admin" },
+      { to: "/admin/connectors", label: "Connectors", icon: Plug, minRole: "admin" },
     ],
   },
 ];
@@ -198,6 +201,7 @@ export function AppShell() {
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8">
           <Outlet />
         </main>
+        <ChatWidget />
       </div>
     </div>
   );

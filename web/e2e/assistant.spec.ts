@@ -1,0 +1,87 @@
+import { expect, test } from "@playwright/test";
+
+import { apiAs } from "./api";
+import { signInAs, signOut } from "./helpers";
+
+// Runs against the compose stack, where the llm connector points at scripts/fake_llm.py.
+test("a fix approved for the knowledge base deflects the next request", async ({ page, request }) => {
+  const tag = `zephyr${Date.now().toString(36)}`;
+  const fix = `Cleared the ${tag} build cache and raised the runner disk to 100 GB.`;
+
+  // Uma reports a problem; Cole resolves it with a root cause and notes
+  const uma = await apiAs(request, "user");
+  const cole = await apiAs(request, "contributor");
+  const ticket = await uma.post("/api/tickets", {
+    type: "problem",
+    title: `${tag} builds fail with no space left on device`,
+    description: `Every ${tag} build fails on the shared runners with ENOSPC.`,
+    priority: "P3",
+    fields: { environment: "staging", impact: "degraded" },
+  });
+  const categories = (await cole.get("/api/resolution-categories")) as { id: string; name: string }[];
+  await cole.post(`/api/tickets/${ticket.key}/transition`, { to: "in_progress" });
+  await cole.post(`/api/tickets/${ticket.key}/transition`, {
+    to: "resolved",
+    resolution_category_id: categories.find((c) => c.name === "Fixed")!.id,
+    root_cause: `The ${tag} build cache filled the runner disk.`,
+    resolution_notes: fix,
+  });
+
+  // Cole reviews the worker's draft on the ticket page and approves it as shareable
+  await signInAs(page, "Cole Contributor");
+  await page.goto(`/tickets/${ticket.key}`);
+  const kb = page.getByTestId("kb-card");
+  await expect(kb.getByText("Draft: needs review")).toBeVisible({ timeout: 30_000 });
+  await expect(kb.getByLabel("Fix")).toHaveValue(fix);
+  await expect(kb.getByLabel(/Shareable with requesters/)).toBeChecked();
+  await kb.getByRole("button", { name: "Approve" }).click();
+  await expect(kb.getByText("In the knowledge base")).toBeVisible();
+  await signOut(page);
+
+  // Dan types a similar problem and sees the known fix before submitting
+  await signInAs(page, "Dan Data");
+  await page.goto("/requests/new?type=problem");
+  await page.getByLabel("Title").fill(`${tag} builds fail: no space left on device`);
+  const panel = page.getByTestId("known-fixes");
+  await expect(panel.getByText("This looks like a known issue")).toBeVisible({ timeout: 15_000 });
+  await expect(panel.getByText(fix)).toBeVisible();
+  await panel.getByRole("button", { name: "This solved it" }).first().click();
+  await expect(page.getByTestId("deflected")).toContainText("No ticket was opened");
+  await signOut(page);
+
+  // ...and it shows up as a deflection on the dashboard
+  await signInAs(page, "Cole Contributor");
+  await page.goto("/dashboard");
+  const ai = page.getByTestId("ai-kpis");
+  await expect(ai.getByText("Deflections")).toBeVisible();
+  await expect(
+    page.getByRole("cell", { name: `${tag} builds fail with no space left on device` }).first(),
+  ).toBeVisible();
+});
+
+test("the chat answers from known fixes and turns into a ticket draft", async ({ page }) => {
+  await signInAs(page, "Uma User");
+  await page.getByRole("button", { name: "Ask the DevOps assistant" }).click();
+  const panel = page.getByRole("region", { name: "DevOps assistant" });
+  await panel.getByLabel("Message").fill("Our nightly reporting job cannot reach the warehouse");
+  await panel.getByRole("button", { name: "Send" }).click();
+  const answer = panel.locator('[data-role="assistant"]').nth(1);
+  await expect(answer).not.toBeEmpty({ timeout: 15_000 });
+  await expect(panel.getByRole("button", { name: "Helpful", exact: true })).toBeVisible();
+
+  await panel.getByRole("button", { name: "Turn this into a ticket" }).click();
+  await expect(page).toHaveURL(/\/requests\/new\?type=/);
+  await expect(page.getByLabel("Title")).toHaveValue("Our nightly reporting job cannot reach the warehouse");
+});
+
+test("admins see connectors and can test them", async ({ page }) => {
+  await signInAs(page, "Ada Admin");
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Connectors" }).click();
+  const list = page.getByTestId("connectors");
+  await expect(list.getByText("Managed in Git")).toBeVisible();
+  await expect(list.getByText("In use")).toBeVisible();
+  await list.getByRole("button", { name: "Test connection" }).first().click();
+  await expect(page.getByTestId("test-llm")).toContainText("Connection OK", { timeout: 20_000 });
+  // no Edit/Delete for a Git-managed connector
+  await expect(list.getByRole("button", { name: "Edit" })).toHaveCount(0);
+});

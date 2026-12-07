@@ -224,3 +224,19 @@ export interface DashboardOptions {
   services: Option[];
   assignees: Option[];
 }
+
+export interface Ai {
+  suggestions_shown: number;
+  deflections: number;
+  escalated: number;
+  deflection_rate: number | null;
+  chats: number;
+  chat_questions: number;
+  rated_up: number;
+  rated_down: number;
+  helpful_rate: number | null;
+  kb_approved: number;
+  kb_waiting_review: number;
+  usage: { feature: string; calls: number; input_tokens: number; output_tokens: number }[];
+  top_fixes: { title: string; count: number }[];
+}

@@ -1,10 +1,16 @@
 import clsx from "clsx";
 import { ArrowLeft, ArrowRight, Paperclip, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { useApi } from "../auth/useMe";
 import { FormRenderer } from "../components/FormRenderer";
+import {
+  KnownFixesPanel,
+  useAssistantStatus,
+  useKnownFixes,
+  type FixDecision,
+} from "../components/KnownFixes";
 import {
   Button,
   Card,
@@ -18,6 +24,7 @@ import {
   TypeIcon,
 } from "../components/ui";
 import { ApiError, jsonBody } from "../lib/api";
+import type { TicketDraft } from "../lib/assistant";
 import { useServices, useTicketTypes, useTicketUpdated } from "../lib/queries";
 import { PRIORITY_META, TONE_CLASSES, formatBytes } from "../lib/tickets";
 import type { FieldValues, Priority, TicketDetail, TicketType } from "../lib/types";
@@ -71,10 +78,12 @@ function RequestForm({ type }: { type: TicketType }) {
   const ticketUpdated = useTicketUpdated();
   const services = useServices();
   const fileInput = useRef<HTMLInputElement>(null);
+  // a draft from the chat widget ("Turn into a ticket") prefills the form
+  const draft = (useLocation().state as { draft?: TicketDraft } | null)?.draft;
 
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [priority, setPriority] = useState<Priority>("P3");
+  const [title, setTitle] = useState(draft?.title ?? "");
+  const [description, setDescription] = useState(draft?.description ?? "");
+  const [priority, setPriority] = useState<Priority>(draft?.priority ?? "P3");
   const [serviceId, setServiceId] = useState("");
   const [values, setValues] = useState<FieldValues>({});
   const [files, setFiles] = useState<File[]>([]);
@@ -83,6 +92,13 @@ function RequestForm({ type }: { type: TicketType }) {
   const [busy, setBusy] = useState<string | null>(null);
 
   const totalSize = useMemo(() => files.reduce((n, f) => n + f.size, 0), [files]);
+
+  const status = useAssistantStatus().data;
+  const [decision, setDecision] = useState<FixDecision>(null);
+  const fixes = useKnownFixes(title, description, type.key, Boolean(status?.suggestions) && !decision);
+  const [shown, setShown] = useState(fixes.data);
+  if (fixes.data && fixes.data !== shown) setShown(fixes.data);
+  const suggestionId = shown?.suggestion_id ?? null;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -100,6 +116,7 @@ function RequestForm({ type }: { type: TicketType }) {
           priority,
           service_id: serviceId || null,
           fields: values,
+          suggestion_id: decision?.kind === "solved" ? null : suggestionId,
         }),
       );
     } catch (err) {
@@ -179,6 +196,8 @@ function RequestForm({ type }: { type: TicketType }) {
               )}
             </Field>
           </Card>
+
+          {shown && <KnownFixesPanel result={shown} decision={decision} onDecide={setDecision} />}
 
           {type.fields.length > 0 && (
             <Card className="p-5 sm:p-6">

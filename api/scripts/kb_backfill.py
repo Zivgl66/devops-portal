@@ -17,10 +17,11 @@ import sys
 from sqlalchemy import func, select
 
 from app.config import get_settings
+from app.connectors.runtime import Runtime
 from app.db import make_engine, make_sessionmaker
-from app.llm.client import EmbeddingError, make_embedder, make_llm_client
+from app.llm.client import EmbeddingError
 from app.models import KbEntry, Ticket
-from app.services.assistant import Assistant, AssistantError
+from app.services.assistant import AssistantError
 
 
 async def main() -> int:
@@ -30,14 +31,15 @@ async def main() -> int:
     args = parser.parse_args()
 
     settings = get_settings()
-    if not settings.llm_configured:
-        print("The LLM isn't configured (PORTAL_LLM_*); nothing to do.")
-        return 1
-    assistant = Assistant(settings, make_llm_client(settings), make_embedder(settings))
     engine = make_engine(settings.database_url)
     sessions = make_sessionmaker(engine)
 
     async with sessions() as session:
+        assistant = await Runtime(settings).get_assistant(session)  # the llm connector
+        if not assistant.available:
+            print("No llm connector is configured (Admin > Connectors); nothing to do.")
+            await engine.dispose()
+            return 1
         query = (
             select(Ticket.id)
             .outerjoin(KbEntry, KbEntry.ticket_id == Ticket.id)

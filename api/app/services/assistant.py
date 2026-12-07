@@ -291,10 +291,11 @@ class Assistant:
                     select(KbEntry, distance)
                     .where(*visible, KbEntry.embedding_model == self.embedder.model)
                     .order_by(distance)
-                    .limit(limit)
+                    .limit(limit * 4)
                 )
                 hits = [Hit(e, round(1 - float(d), 4)) for e, d in rows.unique().all()]
-                return [h for h in hits if h.score >= self.settings.assistant_min_similarity]
+                close = [h for h in hits if h.score >= self.settings.assistant_min_similarity]
+                return self._distinct(close, limit)
         # no embedding model: full-text search, any of the words
         terms = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) > 2][:30]
         if not terms:
@@ -310,9 +311,21 @@ class Assistant:
             select(KbEntry, rank)
             .where(*visible, document.op("@@")(tsquery))
             .order_by(rank.desc())
-            .limit(limit)
+            .limit(limit * 4)
         )
-        return [Hit(e, round(float(r), 4)) for e, r in rows.unique().all()]
+        return self._distinct([Hit(e, round(float(r), 4)) for e, r in rows.unique().all()], limit)
+
+    @staticmethod
+    def _distinct(hits: list[Hit], limit: int) -> list[Hit]:
+        """Recurring problems leave near-identical summaries; show each fix once."""
+        seen: set[tuple[str, str]] = set()
+        out = []
+        for hit in hits:
+            key = (hit.entry.title.strip().lower(), hit.entry.fix.strip().lower())
+            if key not in seen:
+                seen.add(key)
+                out.append(hit)
+        return out[:limit]
 
     async def ticket_text(self, session: AsyncSession, ticket: Ticket) -> str:
         comments = await session.scalars(
