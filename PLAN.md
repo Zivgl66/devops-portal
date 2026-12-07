@@ -33,7 +33,7 @@ and a read-only diagnosis agent investigates new tickets and proposes a fix for 
 | Embeddings | **Bedrock Titan Text Embeddings V2** (1024 dims), via LiteLLM or directly: an `embeddings` connector, configured separately from the chat model |
 | Bot knowledge | **Memory**: reviewed summaries of resolved tickets, plus runbooks, docs and service notes admins add (RAG over pgvector) |
 | Bot placement | **While filling the ticket form** (before submit) + **floating chat icon** on every page |
-| Agent | **Diagnose + propose only.** Read-only tools, never changes anything |
+| Agent | **Diagnose + propose, plus write actions: open pull requests (Bitbucket, Azure DevOps / Azure Repos) and trigger Jenkins pipelines.** Decided: each action's **`approvalMode`** is configurable: `required` (default: the agent drafts the PR or run as a proposed action and nothing is created, pushed or triggered until a Contributor clicks Approve) or `auto` (runs at once, shown on the ticket with an undo/cancel link where possible). Set per connector, per action type (`open_pr`, `trigger_job`) and optionally per repo/job; most specific wins, absent = `required`. In both modes: allowlists, PRs only from the agent's own branch, never merges, full audit log, rate limits, kill switch. See §4 "Write actions" |
 | Agent reads | Kubernetes (on-prem clusters), **Jenkins + Argo CD**, **Prometheus/Grafana/Loki, Elastic/OpenSearch, CloudWatch**, AWS resources (read-only) |
 
 ---
@@ -169,6 +169,12 @@ spec:
   search falls back to Postgres full-text search. **Next:** `jira` and `email` (SMTP/SES) move here from their `PORTAL_*` settings; the
   Phase 5 read-only adapters (`kubernetes`, `argocd`, `jenkins`, `prometheus`, `loki`,
   `elasticsearch`, `cloudwatch`, `aws`, `nexus_iq`) are added as connector types.
+- **Write-capable types (Phase 5):** `bitbucket` (Cloud or Data Center: open question 13; app password
+  or token), `azure_devops` (organization + project; PAT or service principal), and `jenkins` gains
+  write tools (trigger a job with parameters, per-job allowlist). Each type declares its **read and
+  write tools**; write tools are off unless enabled in the connector's config, which also holds
+  the allowlists and the `approvalMode` settings (§4). The Connectors page shows the effective mode
+  per action.
 
 ### Dashboard (Contributors + Admins)
 
@@ -287,6 +293,34 @@ by who has to act.
 steps. It never changes anything and never creates waivers. The service catalog gets a **Nexus IQ
 application ID** per service. Optionally a **"Security / CVE" ticket type** with fields for the
 Jenkins build URL and the Nexus IQ application.
+
+### Write actions (pull requests, Jenkins runs)
+
+The agent can do more than read: it can **open pull requests** in Bitbucket or Azure Repos and
+**trigger Jenkins jobs**. That makes prompt injection matter more, so writes are fenced in:
+
+- **The tool registry marks every tool read or write.** Write tools exist only when the connector
+  enables them, and only for allowlisted repos (with a target branch) and Jenkins jobs (with
+  allowed parameters and values).
+- **`approvalMode`** decides what happens when the agent calls a write tool:
+  - `required` (the default): the call becomes a **proposed action** on the ticket (the PR title,
+    description and diff, or the job and its parameters), visible to Contributors. Nothing is
+    created, pushed or triggered until a Contributor clicks **Approve**; then the worker runs it
+    with the connector's credentials. Reject discards it.
+  - `auto`: the action runs immediately and appears on the ticket as an executed action, with an
+    **undo/cancel** link where the target supports it (decline/close the PR and delete its branch,
+    abort the build).
+  - Set in the connector spec (Helm values or Admin → Connectors) **per connector, per action type
+    (`open_pr`, `trigger_job`) and optionally per repo or job** in the allowlist. The most specific
+    setting wins; when nothing is set the mode is `required`.
+- **In both modes:** PRs come only from a branch the agent creates (`portal/<ticket-key>-...`); it
+  never pushes to protected or default branches, never merges, and never approves its own PR. PR
+  titles and descriptions carry the ticket key and a link back. Per-connector rate limits. Every
+  proposal, approval, execution and undo is in `agent_steps` with who approved it. The admin
+  **kill switch** stops all write actions and forces every mode back to `required`.
+- **CVE triage ties in:** for a developer-fixable CVE (§4 "CVE triage"), the agent can propose a PR
+  that bumps the dependency (or its parent) to the remediation version, and a Jenkins rebuild to
+  re-scan.
 
 ---
 
@@ -407,6 +441,13 @@ unit tests.
   **Done when:** a ticket linked to a failed Jenkins build with a Nexus IQ policy failure produces
   a note that sorts each CVE into developer / DevOps / security, with the fix version or the
   base-image action.
+- **Write actions** (§4 "Write actions"), after the read-only adapters, each behind its own feature
+  flag: proposed-action UI on the ticket with Approve/Reject, `approvalMode` resolution, the
+  `bitbucket` and `azure_devops` connector types, Jenkins triggers, undo/cancel for `auto`.
+  **Done when:** a CVE ticket produces a dependency-bump PR in Bitbucket or Azure Repos, linked on
+  the ticket, after a Contributor approves it (and, with `auto` configured for that repo, without
+  the approval step, with a working "close PR" undo); and an approved Jenkins rebuild runs and its
+  result shows on the ticket.
 
 ### Phase 6: Production hardening
 - Helm prod values, Argo CD Application, secrets (ExternalSecrets / your secret store), Postgres
@@ -431,6 +472,9 @@ write-capable runbooks with approval, client-side "similar tickets" before submi
 | Phase 2 | **SES**: region, verified sender (domain or address), IAM credentials. Out of the SES sandbox for production |
 | Phase 2 | **Jira**: Cloud or Data Center, URL, service-account token, project keys |
 | Phase 5 | Read-only access per system: kubeconfig/SA per cluster, Argo CD token, Jenkins token, Prometheus/Loki/ES endpoints + creds, AWS read-only role, and network reach from the portal's namespace to all of them |
+| Phase 5 | **Bitbucket**: Cloud or Data Center and its URL; a service account with an app password / HTTP access token that can create branches and PRs on the in-scope repos |
+| Phase 5 | **Azure DevOps**: organization and project(s); a PAT or service principal with Code (read & write) and pull request scope |
+| Phase 5 | **Jenkins** (write): a user/token with Build permission on the allowlisted jobs only; which jobs and parameters are allowed |
 | Phase 5 | **Nexus IQ**: server URL and version, a read-only user token, how Nexus IQ application IDs map to services, a redacted sample report, who owns the base images, and the cyber security contact per project |
 
 ---
@@ -456,6 +500,9 @@ write-capable runbooks with approval, client-side "similar tickets" before submi
 12. **Connectors as a real CRD**: the documents are already `kind: Connector` objects. Keep them
     in the chart's ConfigMap (default), or install a CRD plus an operator/controller that the
     portal watches, so they can be managed with kubectl and Argo CD like any other object?
+13. **Bitbucket**: Cloud or Data Center?
+14. **Write-action scope**: which repos and Jenkins jobs are allowlisted at first, and should any
+    start in `auto` mode?
 
 ## 8. Main risks
 
@@ -466,3 +513,7 @@ write-capable runbooks with approval, client-side "similar tickets" before submi
   log store. Firewall work could be the long pole for Phase 5.
 - **Prompt injection via logs/tickets**: limited by read-only tools, redaction, and human review
   before anything reaches a requester.
+- **Write access widens the impact of prompt injection** (a manipulated ticket or log could steer
+  a PR or a build). Mitigated by `approvalMode: required` by default, repo/job/parameter
+  allowlists, branch-only PRs that are never merged by the agent, rate limits, the audit log and
+  the kill switch.
