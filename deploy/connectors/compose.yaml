@@ -101,3 +101,18 @@ spec:
   secretRef:
     name: fake-ops
     keys: { api_key: token }
+---
+# CloudWatch Logs for the agent: scripts/fake_ops.py speaks boto3's JSON protocol at /aws.
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: cloudwatch
+spec:
+  type: cloudwatch
+  config:
+    region: eu-west-1
+    endpoint_url: http://fake-ops:8080/aws
+    log_groups: ["/ecs/shop/*"]
+  secretRef:
+    name: fake-ops
+    keys: { access_key_id: user, secret_access_key: token }

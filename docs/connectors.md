@@ -33,9 +33,9 @@ possible). Set per connector, per action and per repo/job; the most specific set
 | Observability | `prometheus` | **built** | prometheus_query, prometheus_query_range, prometheus_alerts | – |
 | Observability | `loki` | **built** | loki_query | – |
 | Observability | `elasticsearch` | **built** | es_search | – |
-| Observability | `cloudwatch` | planned (Phase 5) | logs_insights, get_metric | – |
+| Observability | `cloudwatch` | **built** | cloudwatch_logs_insights, cloudwatch_metric | – |
 | Platform | `kubernetes` | **built** | k8s_list_pods, k8s_pod_events, k8s_deployment_status, k8s_pod_logs | – |
-| Platform | `aws` | planned (Phase 5) | describe | – |
+| Platform | `aws` | **built** | aws_describe | – |
 | Security | `nexus_iq` | planned (Phase 5) | application, report, remediation | – |
 
 ---
@@ -238,10 +238,27 @@ and the message (500 chars). Without an `index` it searches the service's index 
 key with `read` and `view_index_metadata` on the allowlisted indices only.
 **Map a service:** `index` (e.g. `logs-shop-*`) and an optional `filter` (`service.name:"checkout-api"`).
 
-### `cloudwatch` (planned, Phase 5)
+### `cloudwatch`: Amazon CloudWatch (built)
 
-- **Read:** `logs_insights`, `get_metric` · **Config:** `aws_region`, `log_groups` ·
-  **Secrets:** AWS keys of a read-only role (or IAM Roles Anywhere)
+| Tool | What it reads |
+| --- | --- |
+| `cloudwatch_logs_insights` | a Logs Insights query over up to 10 allowlisted log groups (the service's by default), last N minutes, up to 100 rows; waits up to `query_wait_seconds`, then stops the query and returns what it has |
+| `cloudwatch_metric` | statistics of one metric (namespace allowlist), summarized as min/max/last + ~12 samples |
+
+| Config | Meaning |
+| --- | --- |
+| `region` | e.g. `eu-west-1` |
+| `role_arn` | a read-only role to assume; empty = use the credentials as they are |
+| `endpoint_url` | a VPC endpoint or LocalStack; empty = the public endpoint |
+| `log_groups` | glob allowlist of log groups (default `*`) |
+| `metric_namespaces` | glob allowlist of metric namespaces (default `AWS/*`) |
+| `max_minutes`, `query_wait_seconds` | widest window (default 1 day) and how long to wait for a query (default 25 s) |
+
+**Credentials:** on EKS give the portal's ServiceAccount an IAM role (IRSA) and leave the secrets
+empty; otherwise `access_key_id` / `secret_access_key` (/ `session_token`). The role needs
+`logs:DescribeLogGroups`, `logs:StartQuery`, `logs:GetQueryResults`, `logs:StopQuery` on the
+allowed groups and `cloudwatch:GetMetricStatistics`.
+**Map a service:** `log_groups`, e.g. `/ecs/shop/checkout-api`.
 
 ## Platform
 
@@ -307,10 +324,24 @@ Then map each service in **Admin → Services → Where it runs**: cluster, name
 pod label selector. Locally, compose talks to `api/scripts/fake_k8s.py` and kind reads itself,
 with a crash-looping `checkout-api` in namespace `shop` (`task demo`).
 
-### `aws`: AWS read-only (planned, Phase 5)
+### `aws`: AWS read-only (built)
 
-- **Read:** `describe` (allowlisted `Describe*`/`List*`/`Get*` operations only) · **Config:**
-  `aws_region`, allowed operations · **Secrets:** AWS keys of a read-only role
+`aws_describe` makes one allowlisted call such as `ecs:DescribeServices` with the API's own
+parameters (`{"cluster": "prod", "services": ["checkout"]}`) and returns the response (12,000
+chars at most). Only `Describe`/`List`/`Get`-style operations can be allowlisted, and some can
+never be called whatever the list says: the `secretsmanager`, `kms`, `sts`, `iam` and SSO
+services, and any operation whose name mentions secrets, passwords, credentials, tokens, keys,
+parameters or objects (so no `ssm:GetParameter`, no `s3:GetObject`).
+
+| Config | Meaning |
+| --- | --- |
+| `region`, `role_arn`, `endpoint_url` | as for `cloudwatch` |
+| `operations` | `service:Operation` globs; the default covers ECS, EC2, ELBv2, RDS, Auto Scaling, EKS, Lambda configuration and CloudWatch alarms |
+
+**Credentials:** as for `cloudwatch`. Attach AWS's `ReadOnlyAccess` (or `ViewOnlyAccess`) to the
+role: the allowlist narrows what the agent asks for, IAM is what enforces it. The connection test
+calls `sts:GetCallerIdentity`.
+**Map a service:** `hints`, free text the agent reads (e.g. `ECS cluster prod, service checkout`).
 
 ## Security
 

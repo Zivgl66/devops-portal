@@ -304,3 +304,200 @@ async def test_elasticsearch_allowlist_and_caps():
 async def test_elasticsearch_connection_test(config, secrets, ok, text):
     result = await check("elasticsearch", config, secrets)
     assert result[0] is ok and text in result[1]
+
+
+# --- CloudWatch / AWS (boto3 with botocore's Stubber; never reaches AWS) -------------------------
+
+
+class Stubs:
+    """A factory of stubbed boto3 clients: queue responses per service, then hand it in as the
+    connector's transport."""
+
+    def __init__(self) -> None:
+        import boto3
+        from botocore.stub import Stubber
+
+        self.clients: dict = {}
+        self.stubbers: dict = {}
+        for service in ("logs", "cloudwatch", "ecs", "sts", "ec2"):
+            c = boto3.client(service, region_name="eu-west-1", aws_access_key_id="x",
+                             aws_secret_access_key="y")  # fmt: skip
+            self.clients[service] = c
+            self.stubbers[service] = Stubber(c)
+            self.stubbers[service].activate()
+
+    def __call__(self, service: str):
+        return self.clients[service]
+
+    def add(self, service: str, method: str, response: dict, expected: dict | None = None):
+        self.stubbers[service].add_response(method, response, expected)
+
+    def error(self, service: str, method: str, code: str, message: str):
+        self.stubbers[service].add_client_error(method, code, message)
+
+    def done(self):
+        for s in self.stubbers.values():
+            s.assert_no_pending_responses()
+
+
+def aws_ctx(kind: str, config: dict, stubs: Stubs, infra: dict | None = None) -> ToolContext:
+    ctx = tool_ctx(kind, config, {}, infra)
+    ctx.transports[kind] = stubs
+    return ctx
+
+
+CW = {"region": "eu-west-1", "log_groups": ["/ecs/shop/*"]}
+CW_INFRA = {"cloudwatch": {"log_groups": ["/ecs/shop/checkout-api"]}}
+
+
+async def test_cloudwatch_logs_insights(monkeypatch):
+    from botocore.stub import ANY
+
+    monkeypatch.setattr("app.agent.adapters.cloudwatch.asyncio.sleep", _no_sleep)
+    stubs = Stubs()
+    stubs.add(
+        "logs",
+        "start_query",
+        {"queryId": "q1"},
+        {
+            "logGroupNames": ["/ecs/shop/checkout-api"],
+            "startTime": ANY,
+            "endTime": ANY,
+            "queryString": "fields @message | filter @message like /ERROR/",
+            "limit": 50,
+        },
+    )
+    stubs.add("logs", "get_query_results", {"status": "Running", "results": []})
+    stubs.add("logs", "get_query_results", {"status": "Complete", "statistics": {
+        "recordsMatched": 76.0}, "results": [[
+            {"field": "@timestamp", "value": "2026-12-07 10:59:00.000"},
+            {"field": "@message", "value": "ERROR config: PAYMENTS_API_URL is not set"},
+            {"field": "@ptr", "value": "abc"}]]})  # fmt: skip
+    out = await call(aws_ctx("cloudwatch", CW, stubs, CW_INFRA), "cloudwatch_logs_insights",
+                     {"query": "fields @message | filter @message like /ERROR/"})  # fmt: skip
+    stubs.done()
+    assert '"status": "Complete"' in out and "PAYMENTS_API_URL" in out and "@ptr" not in out
+    assert '"records_matched": 76.0' in out
+
+    with pytest.raises(ToolError, match="allowlist"):
+        await call(
+            aws_ctx("cloudwatch", CW, Stubs()),
+            "cloudwatch_logs_insights",
+            {"query": "fields @message", "log_groups": ["/aws/rds/instance/ledger/error"]},
+        )
+    with pytest.raises(ToolError, match="no CloudWatch mapping"):
+        await call(aws_ctx("cloudwatch", CW, Stubs()), "cloudwatch_logs_insights",
+                   {"query": "fields @message"})  # fmt: skip
+
+    stubs = Stubs()
+    stubs.error("logs", "start_query", "AccessDeniedException", "not authorized: logs:StartQuery")
+    with pytest.raises(ToolError, match="AccessDeniedException: not authorized"):
+        await call(aws_ctx("cloudwatch", CW, stubs, CW_INFRA), "cloudwatch_logs_insights",
+                   {"query": "fields @message"})  # fmt: skip
+
+
+async def _no_sleep(_: float) -> None:
+    return None
+
+
+async def test_cloudwatch_logs_insights_times_out(monkeypatch):
+    monkeypatch.setattr("app.agent.adapters.cloudwatch.asyncio.sleep", _no_sleep)
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr("app.agent.adapters.cloudwatch._clock", lambda: next(clock))
+    stubs = Stubs()
+    stubs.add("logs", "start_query", {"queryId": "q2"})
+    for _ in range(3):
+        stubs.add("logs", "get_query_results", {"status": "Running", "results": []})
+    stubs.add("logs", "stop_query", {"success": True}, {"queryId": "q2"})
+    out = await call(aws_ctx("cloudwatch", CW, stubs, CW_INFRA), "cloudwatch_logs_insights",
+                     {"query": "fields @message"})  # fmt: skip
+    assert "Timeout (stopped; partial results)" in out
+
+
+async def test_cloudwatch_metric():
+    from datetime import UTC, datetime
+
+    stubs = Stubs()
+    points = [{"Timestamp": datetime(2026, 12, 7, 9, m, tzinfo=UTC), "Sum": float(v)}
+              for m, v in ((50, 0), (55, 1), (58, 40), (59, 37))]  # fmt: skip
+    stubs.add("cloudwatch", "get_metric_statistics", {"Datapoints": points[::-1]})
+    out = await call(aws_ctx("cloudwatch", CW, stubs), "cloudwatch_metric", {
+        "namespace": "AWS/ApplicationELB", "metric": "HTTPCode_Target_5XX_Count",
+        "dimensions": {"LoadBalancer": "app/shop/123"}, "stat": "Sum", "minutes": 60})  # fmt: skip
+    assert '"max": 40.0' in out and '"last": 37.0' in out and '"period_s": 60' in out
+    assert '"09:50"' in out
+    with pytest.raises(ToolError, match="allowlist"):
+        await call(aws_ctx("cloudwatch", CW, Stubs()), "cloudwatch_metric",
+                   {"namespace": "Custom/Billing", "metric": "x"})  # fmt: skip
+
+
+AWS = {"region": "eu-west-1"}
+
+
+async def test_aws_describe():
+    stubs = Stubs()
+    stubs.add("ecs", "describe_services", {"services": [{
+        "serviceName": "checkout", "status": "ACTIVE", "desiredCount": 3, "runningCount": 0,
+        "events": [{"message": "(service checkout) is unable to consistently start tasks"}]}]},
+        {"cluster": "prod", "services": ["checkout"]})  # fmt: skip
+    out = await call(
+        aws_ctx("aws", AWS, stubs),
+        "aws_describe",
+        {
+            "operation": "ecs:DescribeServices",
+            "params": {"cluster": "prod", "services": ["checkout"]},
+        },
+    )
+    assert '"runningCount": 0' in out and "unable to consistently start" in out
+
+    for op, msg in (("secretsmanager:GetSecretValue", "never readable"),
+                    ("ssm:GetParameter", "secrets, keys or data"),
+                    ("ecs:UpdateService", "only Describe/List/Get"),
+                    ("ec2:DescribeVpcs", "not in this connector's allowlist"),
+                    ("ecs", "service:Operation")):  # fmt: skip
+        with pytest.raises(ToolError, match=msg):
+            await call(aws_ctx("aws", AWS, Stubs()), "aws_describe", {"operation": op})
+    wide = {**AWS, "operations": ["ecs:*"]}
+    with pytest.raises(ToolError, match="has no operation DescribeNothing"):
+        await call(aws_ctx("aws", wide, Stubs()), "aws_describe",
+                   {"operation": "ecs:DescribeNothing"})  # fmt: skip
+    # botocore validates parameters before sending (a real client; nothing reaches AWS)
+    import boto3
+
+    def plain(service: str):
+        return boto3.client(service, region_name="eu-west-1", aws_access_key_id="x",
+                            aws_secret_access_key="y")  # fmt: skip
+
+    with pytest.raises(ToolError, match="bad parameters"):
+        await call(aws_ctx("aws", wide, plain), "aws_describe",
+                   {"operation": "ecs:DescribeServices", "params": {"nope": 1}})  # fmt: skip
+
+
+def test_aws_config_rejects_malformed_operations():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        REGISTRY["aws"].config_model.model_validate({"operations": ["DescribeServices"]})
+
+
+async def test_aws_connection_tests(monkeypatch):
+    from app.agent.core import BUILDERS
+
+    stubs = Stubs()
+    stubs.add("sts", "get_caller_identity",
+              {"Account": "123456789012", "Arn": "arn:aws:sts::123456789012:assumed-role/ro/x",
+               "UserId": "AROA"})  # fmt: skip
+    stubs.add(
+        "logs",
+        "describe_log_groups",
+        {"logGroups": [{"logGroupName": "/ecs/shop/checkout-api"}, {"logGroupName": "/aws/rds/x"}]},
+    )
+    for kind in ("aws", "cloudwatch"):
+        real = BUILDERS[kind]
+        monkeypatch.setitem(BUILDERS, kind, lambda c, s, t=None, real=real: real(c, s, stubs))
+    kt = REGISTRY["aws"]
+    result = await kt.test(make_settings(), kt.config_model.model_validate(AWS), {})
+    assert result.ok and "account 123456789012" in result.message
+    kt = REGISTRY["cloudwatch"]
+    result = await kt.test(make_settings(), kt.config_model.model_validate(CW), {})
+    assert result.ok and "1 of the first 2 log groups" in result.message
