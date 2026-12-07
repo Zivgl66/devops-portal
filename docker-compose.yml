@@ -3,6 +3,7 @@
 #   api        http://localhost:8030   (docs at /api/docs)
 #   mailpit    http://localhost:8025   (every email the portal sends lands here)
 #   fake-jira  http://localhost:8031   (a stand-in for Jira Data Center)
+#   fake-llm   http://localhost:8032   (a stand-in for the LiteLLM proxy; see deploy/connectors)
 #   db         localhost:5433          (postgres / pgvector, user+password "portal")
 # All ports bind to 127.0.0.1 only. Any PORTAL_* value can be overridden in .env.
 name: devops-portal
@@ -25,8 +26,15 @@ x-portal: &portal
     PORTAL_JIRA_TOKEN: ${PORTAL_JIRA_TOKEN:-REDACTED}
     PORTAL_JIRA_DEFAULT_PROJECT: ${PORTAL_JIRA_DEFAULT_PROJECT:-OPS}
     PORTAL_WORKER_INTERVAL_SECONDS: ${PORTAL_WORKER_INTERVAL_SECONDS:-5}
+    # integrations as connectors (deploy/connectors/compose.yaml): the LLM is the fake gateway
+    # unless .env sets PORTAL_LLM_*; the key reaches the connector's secretRef through this
+    PORTAL_CONNECTORS_PATH: /etc/portal/connectors
+    PORTAL_SECRET_LLM_GATEWAY_API_KEY: ${PORTAL_LLM_API_KEY:-REDACTED}
+    # local-only key for connector secrets saved in the admin UI
+    PORTAL_CONNECTORS_ENCRYPTION_KEY: ${PORTAL_CONNECTORS_ENCRYPTION_KEY:-REDACTED}
   volumes:
     - attachments:/data/attachments
+    - ./deploy/connectors:/etc/portal/connectors:ro
 
 services:
   db:
@@ -80,6 +88,15 @@ services:
     image: axllent/mailpit:latest
     ports:
       - "127.0.0.1:8025:8025"
+
+  fake-llm:
+    image: devops-portal-api:latest
+    command: ["uvicorn", "scripts.fake_llm:app", "--host", "0.0.0.0", "--port", "8080"]
+    ports:
+      - "127.0.0.1:8032:8080"
+    depends_on:
+      api:
+        condition: service_started
 
   fake-jira:
     image: devops-portal-api:latest

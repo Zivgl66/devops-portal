@@ -1,0 +1,38 @@
+# A stand-in for the LiteLLM proxy (api/scripts/fake_llm.py), inside the cluster only.
+# Runs from the portal's API image, which `task images` loads into kind.
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-llm
+spec:
+  selector:
+    app: fake-llm
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fake-llm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fake-llm
+  template:
+    metadata:
+      labels:
+        app: fake-llm
+    spec:
+      containers:
+        - name: fake-llm
+          image: devops-portal-api:dev
+          imagePullPolicy: Never
+          command: ["uvicorn", "scripts.fake_llm:app", "--host", "0.0.0.0", "--port", "8080"]
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /health, port: 8080 }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 192Mi }

@@ -33,9 +33,21 @@ config:
   PORTAL_JIRA_BROWSE_URL: http://localhost:3042
   PORTAL_JIRA_DEFAULT_PROJECT: OPS
   PORTAL_WORKER_INTERVAL_SECONDS: "5"
-  PORTAL_LLM_PROVIDER: litellm
-  PORTAL_LLM_BASE_URL: ""
-  PORTAL_LLM_MODEL: claude-opus-5-5
+  PORTAL_CONNECTORS_PATH: /etc/portal/connectors
+
+# The assistant talks to the in-cluster fake LLM gateway (manifests/fake-llm.yaml). The key is
+# in the Secret llm-gateway that `task secret` creates.
+connectors:
+  - name: llm
+    type: llm
+    config:
+      provider: litellm
+      base_url: http://fake-llm:8080
+      model: claude-opus-5-5
+      embedding_model: fake-embed
+    secretRef:
+      name: llm-gateway
+      keys: { api_key: api-key }
 
 # Created by `task secret` (database URL + dev sign-in secret)
 existingSecret: devops-portal

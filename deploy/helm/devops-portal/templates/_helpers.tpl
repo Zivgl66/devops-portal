@@ -44,3 +44,37 @@ envFrom:
   - secretRef:
       name: {{ .Values.existingSecret }}
 {{- end -}}
+
+{{/* Connectors (see api/app/connectors/store.py): the ConfigMap plus every Secret a connector's
+     secretRef names, mounted read-only into the api and the worker. */}}
+{{- define "portal.connectorSecrets" -}}
+{{- $names := list -}}
+{{- range .Values.connectors -}}
+{{- with .secretRef -}}
+{{- $names = append $names .name -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (uniq $names) -}}
+{{- end -}}
+
+{{- define "portal.connectorMounts" -}}
+{{- if .Values.connectors }}
+- { name: connectors, mountPath: /etc/portal/connectors, readOnly: true }
+{{- range (include "portal.connectorSecrets" . | fromJsonArray) }}
+- { name: secret-{{ . }}, mountPath: /etc/portal/secrets/{{ . }}, readOnly: true }
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- define "portal.connectorVolumes" -}}
+{{- if .Values.connectors }}
+- name: connectors
+  configMap:
+    name: {{ include "portal.fullname" . }}-connectors
+{{- range (include "portal.connectorSecrets" . | fromJsonArray) }}
+- name: secret-{{ . }}
+  secret:
+    secretName: {{ . }}
+{{- end }}
+{{- end }}
+{{- end -}}

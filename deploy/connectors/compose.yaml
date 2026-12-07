@@ -1,0 +1,21 @@
+# Connectors for the docker compose stack ("Managed in Git" in Admin > Connectors).
+# The LLM points at scripts/fake_llm.py unless your .env sets PORTAL_LLM_* (then those win, so
+# putting your LiteLLM proxy's URL, key and aliases in .env switches the stack to it).
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: llm
+spec:
+  type: llm
+  config:
+    provider: ${PORTAL_LLM_PROVIDER:-litellm}
+    base_url: ${PORTAL_LLM_BASE_URL:-http://fake-llm:8080}
+    model: ${PORTAL_LLM_MODEL:-claude-opus-5-5}
+    chat_model: ${PORTAL_LLM_CHAT_MODEL:-}
+    fallback_model: ${PORTAL_LLM_FALLBACK_MODEL:-claude-opus-4-8}
+    effort: ${PORTAL_LLM_EFFORT:-low}
+    embedding_model: ${PORTAL_LLM_EMBEDDING_MODEL:-fake-embed}
+  # compose has no Secret volume: the key comes from PORTAL_SECRET_LLM_GATEWAY_API_KEY
+  secretRef:
+    name: llm-gateway
+    keys: { api_key: api-key }

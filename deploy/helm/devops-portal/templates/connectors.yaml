@@ -1,0 +1,22 @@
+{{- if .Values.connectors }}
+# Integrations managed in Git. The admin UI shows them read-only ("Managed in Git").
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "portal.fullname" . }}-connectors
+  labels:
+    {{- include "portal.labels" . | nindent 4 }}
+data:
+  connectors.yaml: |
+    {{- range $i, $c := .Values.connectors }}
+    {{- if $i }}
+    ---
+    {{- end }}
+    apiVersion: portal.devops/v1alpha1
+    kind: Connector
+    metadata:
+      name: {{ required "connectors[].name is required" $c.name }}
+    spec:
+      {{- toYaml (omit $c "name") | nindent 6 }}
+    {{- end }}
+{{- end }}

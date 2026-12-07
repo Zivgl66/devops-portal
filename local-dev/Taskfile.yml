@@ -82,6 +82,7 @@ tasks:
       - "{{.KUBECTL}} rollout status statefulset/postgres --timeout=180s"
       - "{{.KUBECTL}} rollout status deployment/mailpit --timeout=120s"
       - "{{.KUBECTL}} rollout status deployment/fake-jira --timeout=120s"
+      - "{{.KUBECTL}} rollout status deployment/fake-llm --timeout=120s"
 
   secret:
     desc: Create the portal's Secret (database URL and dev sign-in secret)
@@ -92,6 +93,11 @@ tasks:
         --from-literal=PORTAL_DATABASE_URL={{.DB_URL}}
         --from-literal=PORTAL_DEV_AUTH_SECRET=REDACTED
         --from-literal=PORTAL_JIRA_TOKEN=REDACTED
+        --from-literal=PORTAL_CONNECTORS_ENCRYPTION_KEY=REDACTED
+        --dry-run=client -o yaml | {{.KUBECTL}} apply -f -
+      - >-
+        {{.KUBECTL}} create secret generic llm-gateway
+        --from-literal=api-key=REDACTED
         --dry-run=client -o yaml | {{.KUBECTL}} apply -f -
 
   deploy:
@@ -106,7 +112,7 @@ tasks:
     cmds:
       - task: images
       - task: deploy
-      - "{{.KUBECTL}} rollout restart deployment/{{.RELEASE}}-api deployment/{{.RELEASE}}-worker deployment/{{.RELEASE}}-web deployment/fake-jira"
+      - "{{.KUBECTL}} rollout restart deployment/{{.RELEASE}}-api deployment/{{.RELEASE}}-worker deployment/{{.RELEASE}}-web deployment/fake-jira deployment/fake-llm"
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-api --timeout=180s"
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-worker --timeout=180s"
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-web --timeout=180s"
