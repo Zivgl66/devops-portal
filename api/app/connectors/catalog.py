@@ -110,8 +110,8 @@ CATALOG: list[Entry] = [
         "source_control",
         "planned",
         5,
-        "Self-hosted Bitbucket (Data Center first, REST 1.0; Cloud later). Read repos and PRs; "
-        "open a PR from the agent's own branch.",
+        "Your self-hosted Bitbucket Data Center (a recent version; REST 1.0 with HTTP access "
+        "tokens). Read repos and PRs; open a PR from the agent's own branch. Cloud later.",
         read_tools=("get_file", "list_commits", "get_pull_request"),
         write_tools=("open_pr",),
         config=("base_url", "repos (project/repo allowlist, target branch)", "approvalMode"),
@@ -124,13 +124,14 @@ CATALOG: list[Entry] = [
         "planned",
         5,
         "Azure DevOps Services or on-prem Azure DevOps Server / TFS: a collection URL (e.g. "
-        "https://tfs.example/tfs/DefaultCollection), project, PAT, and an api_version for "
-        "older servers. Read repos; open a PR from the agent's own branch.",
+        "https://tfs.example/tfs/DefaultCollection), project, PAT, and an api_version. Yours is "
+        "Azure DevOps Server 2019 Update 1 (2019 Update 1): api_version 5.1. Read repos; open a "
+        "PR from the agent's own branch.",
         read_tools=("get_file", "list_commits", "get_pull_request"),
         write_tools=("open_pr",),
         config=("collection_url", "project", "api_version", "repos (allowlist)", "approvalMode"),
         secrets=("pat",),
-        notes=("NTLM / Kerberos auth for on-prem servers is an open question.",),
+        notes=("PATs work on Azure DevOps Server 2019; NTLM/Kerberos is not needed.",),
     ),
     # --- CI/CD --------------------------------------------------------------------------------
     Entry(

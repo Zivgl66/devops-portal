@@ -177,7 +177,8 @@ spec:
   HTTP access token or a service account's PAT, `PROJECT/repo` slugs), Cloud later; `azure_devops`:
   **both Azure DevOps Services and on-prem Azure DevOps Server / TFS**: a collection URL (e.g.
   `https://tfs.example/tfs/DefaultCollection` or `https://dev.azure.com/<org>`), project, a PAT,
-  and an `api_version` setting because older TFS versions only accept older REST API versions; and
+  and an `api_version` setting because older servers only accept older REST API versions (yours,
+  Azure DevOps Server 2019 Update 1 / `2019 Update 1`, gets `5.1`); and
   `jenkins` gains
   write tools (trigger a job with parameters, per-job allowlist). Each type declares its **read and
   write tools**; write tools are off unless enabled in the connector's config, which also holds
@@ -483,8 +484,8 @@ before submit for duplicates.
 | Phase 2 | **SES**: region, verified sender (domain or address), IAM credentials. Out of the SES sandbox for production |
 | Phase 2 | **Jira**: Cloud or Data Center, URL, service-account token, project keys |
 | Phase 5 | Read-only access per system: kubeconfig/SA per cluster, Argo CD token, Jenkins token, Prometheus/Loki/ES endpoints + creds, AWS read-only role, and network reach from the portal's namespace to all of them |
-| Phase 5 | **Bitbucket Data Center**: its URL and version; an HTTP access token (project/repo scoped) or a service account PAT that can create branches and PRs on the in-scope repos |
-| Phase 5 | **Azure DevOps Server / TFS** (or Services): the collection URL, the server version, project(s), and a PAT with Code (read & write) and pull request scope |
+| Phase 5 | **Bitbucket Data Center** (recent, exact version TBC): its URL; an HTTP access token (project/repo scoped) or a service account PAT that can create branches and PRs on the in-scope repos |
+| Phase 5 | **Azure DevOps Server 2019 Update 1** (`2019 Update 1`): the collection URL, project(s), and a PAT with Code (read & write) scope |
 | Phase 5 | **Jenkins** (write): a user/token with Build permission on the allowlisted jobs only; which jobs and parameters are allowed |
 | Phase 5 | **Nexus IQ**: server URL and version, a read-only user token, how Nexus IQ application IDs map to services, a redacted sample report, who owns the base images, and the cyber security contact per project |
 
@@ -511,12 +512,13 @@ before submit for duplicates.
 12. **Connectors as a real CRD**: the documents are already `kind: Connector` objects. Keep them
     in the chart's ConfigMap (default), or install a CRD plus an operator/controller that the
     portal watches, so they can be managed with kubectl and Argo CD like any other object?
-13. **Bitbucket**: self-hosted, probably **Data Center** (the plan assumes it; confirm and give the
-    version).
+13. **Bitbucket**: self-hosted **Data Center**, a recent version (exact version still unknown). The
+    plan assumes REST API 1.0 and HTTP access tokens, which recent Data Center versions have.
 14. **Write-action scope**: which repos and Jenkins jobs are allowlisted at first, and should any
     start in `auto` mode?
-15. **TFS / Azure DevOps Server**: which version (it decides the REST `api_version`), and is PAT
-    auth enabled, or does it need NTLM/Kerberos?
+15. ~~TFS / Azure DevOps Server version~~ **Answered:** `2019 Update 1` = Azure DevOps Server 2019
+    Update 1, so the `azure_devops` connector defaults to REST `api_version` 5.1 (some endpoints
+    `5.1-preview`), with PAT auth.
 
 ## 8. Main risks
 

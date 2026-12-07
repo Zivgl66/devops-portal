@@ -112,7 +112,8 @@ Today: `PORTAL_EMAIL_BACKEND`, `PORTAL_EMAIL_FROM`, `PORTAL_SMTP_*` (docs/integr
 
 ### `bitbucket`: Bitbucket Data Center (planned, Phase 5)
 
-Self-hosted Bitbucket first (Data Center, REST 1.0); Bitbucket Cloud later.
+Your self-hosted **Bitbucket Data Center** first (a recent version, exact one to confirm; REST
+API 1.0 with HTTP access tokens); Bitbucket Cloud later.
 
 - **Read:** `get_file`, `list_commits`, `get_pull_request`
 - **Write:** `open_pr`: from a branch the agent creates (`portal/<ticket-key>-...`), with the
@@ -125,15 +126,16 @@ Self-hosted Bitbucket first (Data Center, REST 1.0); Bitbucket Cloud later.
 
 ### `azure_devops`: Azure DevOps / TFS (planned, Phase 5)
 
-Azure DevOps Services **and** on-prem Azure DevOps Server / TFS.
+Azure DevOps Services **and** on-prem Azure DevOps Server / TFS. Yours is **Azure DevOps Server
+2019 Update 1** (build `2019 Update 1`), which speaks REST API **5.1** (a few endpoints only as
+`5.1-preview`) and supports personal access tokens.
 
 - **Read:** `get_file`, `list_commits`, `get_pull_request`
 - **Write:** `open_pr` (same rules as Bitbucket)
 - **Config:** `collection_url` (e.g. `https://tfs.example/tfs/DefaultCollection` or
-  `https://dev.azure.com/<org>`), `project`, `api_version` (older TFS versions only accept older
-  REST API versions, e.g. `5.0`), `repos` (allowlist), `approvalMode`
-- **Secrets:** `pat` with Code (read & write); NTLM/Kerberos for on-prem servers is an open
-  question
+  `https://dev.azure.com/<org>`), `project`, `api_version` (default `5.1` for your Server 2019
+  Update 1; newer servers and Services can use 7.x), `repos` (allowlist), `approvalMode`
+- **Secrets:** `pat` with Code (read & write) scope
 
 ## CI/CD
 
