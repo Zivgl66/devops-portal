@@ -34,6 +34,8 @@ test("a request travels from a user to the DevOps team and back", async ({ brows
   // --- Cole finds it in the queue, takes it and asks a question ----------------------------
   await signInAs(cole, "Cole Contributor");
   await cole.goto("/queue");
+  // the queue is sorted by urgency and old test runs leave P1s behind: look the ticket up
+  await cole.getByLabel("Search tickets").fill(title);
   await cole.getByRole("link", { name: title }).click();
   await cole.getByRole("button", { name: "Take it" }).click();
   await expect(cole.getByText("took this ticket")).toBeVisible();

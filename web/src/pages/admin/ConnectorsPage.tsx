@@ -279,7 +279,7 @@ function ConnectorCard({
           {Object.entries(c.secrets).map(([key, isSet]) => (
             <div key={key}>
               <dt className="text-xs text-slate-500">{key} (secret)</dt>
-              <dd className={isSet ? "text-slate-800" : "text-slate-400"}>{isSet ? "Set" : "Not set"}</dd>
+              <dd className={isSet ? "text-slate-800" : "text-slate-500"}>{isSet ? "Set" : "Not set"}</dd>
             </div>
           ))}
         </dl>
