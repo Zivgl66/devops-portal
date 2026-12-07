@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.auth.entra import EntraVerifier
 from app.config import Settings, get_settings
 from app.db import make_engine, make_sessionmaker
-from app.routes import admin, auth, catalog, health, me, notifications, sla, tickets
+from app.routes import admin, auth, catalog, dashboard, health, me, notifications, sla, tickets
 from app.services.graph import GraphClient
 from app.services.hub import NotificationHub
 from app.services.jira import make_jira
@@ -79,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tickets.router,
         notifications.router,
         sla.router,
+        dashboard.router,
         admin.router,
     ):
         app.include_router(router)
