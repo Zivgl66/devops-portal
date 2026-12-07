@@ -20,7 +20,9 @@ plan. Keep the phase status in README.md current.
 - Python scripts that edit files must use `encoding="utf-8"`: the default here is cp1252.
 - **`docker compose build` / `up --build` fails from Git Bash** ("failed to execute bake").
   Run it from the PowerShell tool. Plain `docker build` works anywhere.
-- Compose runs api, **worker**, web, db, **mailpit** (:8025) and **fake-jira** (:8031). Email
+- Compose runs api, **worker**, web, db, **mailpit** (:8025), **fake-jira** (:8031) and
+  **fake-llm** (:8032, `api/scripts/fake_llm.py`; the `llm` connector in
+  `deploy/connectors/compose.yaml` points at it). Email
   lands in Mailpit; `GET http://localhost:8025/api/v1/search?query=...` to check it in tests.
 
 ## Conventions
@@ -30,6 +32,11 @@ plan. Keep the phase status in README.md current.
 - Auth: the token is the source of truth for roles. Guard endpoints with `CurrentUserDep`,
   `ContributorDep` or `AdminDep` from `app/auth/deps.py`, and mirror the guard in the UI with
   `<RequireRole>`.
+- Integrations are **connectors** (`app/connectors/`): a type with a pydantic config schema,
+  secret fields and a `test()`. Sources: Git YAML (Helm ConfigMap) > admin UI (DB, Fernet-encrypted
+  secrets) > deprecated env. Never return secret values from the API.
+- The assistant is reached through `request.app.state.runtime.get_assistant(session)` (rebuilt when
+  connectors change). Tests wire it to `scripts/fake_llm.py` in-process (`tests/conftest.py`).
 - LLM calls go through `app/llm/client.py` (`make_llm_client`) only. It uses the official
   `anthropic` SDK for every provider (LiteLLM proxy, Anthropic, Bedrock).
 - Web: Tailwind v4, brand color tokens in `src/styles.css`, shared pieces in

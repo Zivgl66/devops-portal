@@ -1,6 +1,6 @@
 # devops-portal: Plan
 
-> Status (2026-12-07): **Phases 0–3 are built.** Open questions in §7 use their defaults until
+> Status (2026-12-07): **Phases 0–4 are built.** Open questions in §7 use their defaults until
 > answered. `local-dev/` runs the Helm chart on a kind cluster (`task up`), and CI does the same.
 > Name is a working title; renaming later only touches the repo, the chart and the UI title.
 
@@ -133,6 +133,38 @@ A Contributor clicks **Create Jira issue**, picks a project/issue type (mapping 
 admin), and the portal creates the issue, stores the key, and shows its live status, which a worker
 syncs every few minutes. Pasting an existing Jira key to link it also works. → *open question 4*
 (Cloud vs Data Center).
+
+### Connectors (integrations as configuration)
+
+Integrations aren't hard-coded settings: each is a **connector** of a registered **type**
+(`api/app/connectors/`). A type declares a pydantic config schema, which fields are secrets, whether
+it can write anything (`writes`), and a `test()` health check; the admin UI builds its form from
+the schema. Connector documents are Kubernetes-object shaped, so they can become a real CRD later:
+
+```yaml
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata: {name: llm}
+spec:
+  type: llm
+  enabled: true
+  config: {provider: litellm, base_url: https://litellm.example.internal, model: claude-opus-5-5}
+  secretRef: {name: devops-portal-llm, keys: {api_key: api-key}}
+```
+
+- **Sources, merged at startup and on change** (the API re-checks every 10 s, the worker every
+  pass): (1) **Git**: `values.yaml → connectors` is rendered into a ConfigMap mounted into the api
+  and worker; read-only in the UI ("Managed in Git"); (2) **UI**: Admin → Connectors, stored in the
+  `connectors` table; (3) **env** (deprecated): the old `PORTAL_LLM_*` settings act as an implicit
+  `llm` connector when no other exists. A name defined in Git hides a UI connector with that name.
+- **Secrets** are never in values or in the database in plaintext. Git connectors name a k8s
+  Secret in `secretRef` (mounted at `/etc/portal/secrets/<name>/<key>`); UI connectors' secrets are
+  encrypted with a Fernet key from the existing Secret (`PORTAL_CONNECTORS_ENCRYPTION_KEY`). The API
+  only ever says whether a secret is set.
+- **Types today:** `llm` (LiteLLM proxy / Anthropic / Bedrock, model aliases per feature, embeddings
+  alias). **Next:** `jira` and `email` (SMTP/SES) move here from their `PORTAL_*` settings; the
+  Phase 5 read-only adapters (`kubernetes`, `argocd`, `jenkins`, `prometheus`, `loki`,
+  `elasticsearch`, `cloudwatch`, `aws`, `nexus_iq`) are added as connector types.
 
 ### Dashboard (Contributors + Admins)
 
@@ -321,21 +353,49 @@ unit tests.
     latest root causes; embedding clusters wait for Phase 4. The **AI tiles** wait for Phase 4 too.
   - Filters are single-value (one type, team, service, priority or assignee at a time).
 
-### Phase 4: AI assistant
+### Phase 4: AI assistant ✅
 - LLM client (`litellm | anthropic | bedrock`), embeddings, resolution-summary drafting on close
   with review/shareable flag, backfill job.
 - Pre-submit suggestions in the form, floating chat widget (streaming), "turn chat into ticket".
 - Deflection + feedback tracking, AI tiles on the dashboard.
 - **Done when:** after closing a ticket about X, a new user typing a similar problem sees the known
   fix before submitting, and "this solved it" shows up as a deflection.
+- *As built:* `web/e2e/assistant.spec.ts` runs exactly that flow on the compose stack.
+  `api/app/services/assistant.py` holds the prompts and guardrails, `api/app/routes/assistant.py`
+  the endpoints, `api/app/worker.py` the draft and embed jobs. Differences from the plan:
+  - **No real LLM was used yet.** No credentials were available, so everything runs against
+    `api/scripts/fake_llm.py`, a deterministic stand-in for the LiteLLM proxy (Messages API with
+    streaming and tool use, `/embeddings`). Compose, kind and the tests use it; `llm_smoke.py`
+    passes against it. Point the `llm` connector at the real proxy (or set `PORTAL_LLM_*` in
+    `.env`) and run `scripts/llm_smoke.py` to check the real thing.
+  - **Connectors** were added (§2): the LLM is configured as an `llm` connector (Git, UI or the
+    deprecated env settings) instead of only `PORTAL_LLM_*`.
+  - Summaries are drafted when a ticket is **resolved** (not closed), so the resolver reviews them
+    while the fix is fresh. Statuses: pending → draft → approved (or failed after 6 tries). Only
+    approved entries are used; Users only get shareable ones. Re-resolving after a reopen drafts
+    again unless the summary was already approved.
+  - **Backfill** is a script (`scripts/kb_backfill.py [--approve]`), not an automatic job, so
+    history doesn't silently spend tokens. The demo data was backfilled with `--approve`.
+  - The **embedding column has no fixed dimension**: rows store which model embedded them, only
+    same-model vectors are compared, and the worker re-embeds when the model changes. No HNSW
+    index yet (exact search is fine at this size; add one with a fixed dimension when it grows).
+    Without an embedding model, lookups fall back to Postgres full-text search.
+  - **Refusals**: the portal retries once on `fallback_model` (client-side, so it works through any
+    proxy) and otherwise answers "I can't help with that here, please open a ticket".
+  - The pre-submit lookup is retrieval only (no generation); the chat generates from the top
+    entries. Per-person limit: 60 chat messages + lookups per hour. Every call is logged in
+    `llm_usage` (tokens per feature, shown on the dashboard).
+  - AI tiles: deflections, deflection rate, chat questions, helpful rate, knowledge-base size and
+    LLM usage. The type filter applies to lookups; the other filters describe tickets and don't.
 
 ### Phase 5: Diagnosis agent
 - Service catalog infra mappings, adapters (k8s → Argo CD → Jenkins → Prometheus/Loki → ES →
-  CloudWatch/AWS, in that order, each behind a feature flag), agent loop, run UI on the ticket
+  CloudWatch/AWS, in that order, each a read-only **connector type**, §2 Connectors, enabled per
+  connector instead of a feature flag), agent loop, run UI on the ticket
   (live steps, result note, rating, share with requester), per-type auto-run setting.
 - **Done when:** a ticket for a service with a crash-looping pod produces a diagnosis that cites
   the pod events and log lines and proposes a fix, with every tool call visible in the run log.
-- **CVE triage from Nexus IQ** (§4), after the Jenkins adapter and behind its own feature flag.
+- **CVE triage from Nexus IQ** (§4), after the Jenkins adapter, as its own `nexus_iq` connector type.
   **Done when:** a ticket linked to a failed Jenkins build with a Nexus IQ policy failure produces
   a note that sorts each CVE into developer / DevOps / security, with the fix version or the
   base-image action.
@@ -383,6 +443,9 @@ write-capable runbooks with approval, client-side "similar tickets" before submi
     assistant's knowledge?
 11. **CVE triage, base image vs app layer**: where does that split come from? Nexus IQ's
     container scan data, or image layer / Dockerfile information (e.g. the `FROM` line)?
+12. **Connectors as a real CRD**: the documents are already `kind: Connector` objects. Keep them
+    in the chart's ConfigMap (default), or install a CRD plus an operator/controller that the
+    portal watches, so they can be managed with kubectl and Argo CD like any other object?
 
 ## 8. Main risks
 

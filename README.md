@@ -4,7 +4,7 @@ An internal portal where teams sign in with Microsoft Entra ID and open tickets 
 team: problems, bugs, feature requests and new services. The plan, decisions and phases are in
 [PLAN.md](PLAN.md).
 
-**Status:** Phase 3 (the dashboard) done. Built so far:
+**Status:** Phase 4 (the AI assistant) done. Built so far:
 - **Phase 0:** Entra sign-in and roles, the app shell, the Helm chart, CI.
 - **Phase 1:** ticket types with an admin form builder, the request form, the workflow,
   assignment, comments and internal notes, attachments, watchers, the timeline, the queue,
@@ -13,8 +13,12 @@ team: problems, bugs, feature requests and new services. The plan, decisions and
   settings, SLA timers with warnings and breach alerts, auto-close, and Jira Data Center links.
 - **Phase 3:** the metrics dashboard for the DevOps team (volume, reasons, MTTA/MTTR, SLA
   compliance, aging, time in status, workload), with filters and CSV export.
+- **Phase 4:** the AI assistant: known fixes shown while a request is typed ("This solved it" =
+  a deflection), a streaming chat widget that can turn a conversation into a ticket, reviewed
+  knowledge-base summaries of resolved tickets (pgvector), AI tiles on the dashboard, and
+  **connectors**: integrations configured in Git (Helm values) or in Admin → Connectors.
 
-Next is Phase 4: the AI assistant.
+Next is Phase 5: the read-only diagnosis agent (including CVE triage from Nexus IQ).
 
 ## Run it locally
 
@@ -38,10 +42,17 @@ docker compose up -d --build
 | Postgres | `localhost:5433` (user/password `portal`) |
 | Mailpit (every email sent) | http://localhost:8025 |
 | Fake Jira Data Center | http://localhost:8031 |
+| Fake LLM gateway (stands in for LiteLLM) | http://localhost:8032 |
 | Attachments | the `attachments` Docker volume |
 
 Compose also runs the **worker** (email, SLA alerts, Jira sync). Email setup for real
 deployments (SES) and Jira Data Center are covered in [docs/integrations.md](docs/integrations.md).
+
+**The assistant locally** talks to a fake LLM gateway (`api/scripts/fake_llm.py`), configured as
+the `llm` connector in `deploy/connectors/compose.yaml`. To use your LiteLLM proxy instead, put
+`PORTAL_LLM_BASE_URL`, `PORTAL_LLM_API_KEY`, `PORTAL_LLM_MODEL` and `PORTAL_LLM_EMBEDDING_MODEL` in
+`.env` and run `docker compose up -d`. To fill the knowledge base from already-resolved tickets
+(e.g. the demo data): `docker compose exec api python -m scripts.kb_backfill --approve`.
 
 **Demo data for the dashboard:** `docker compose exec api python -m scripts.seed_demo` adds
 about 330 realistic tickets over the last 90 days (run it again to replace them; `--remove`
@@ -83,14 +94,17 @@ cd api && uv run python scripts/llm_smoke.py
 ```
 
 It checks that your LiteLLM proxy serves Claude through the Messages API with tool use and
-streaming, plus embeddings.
+streaming, plus embeddings. Admin → Connectors → **Test connection** runs a shorter check on the
+configured `llm` connector.
 
 ## Layout
 
 ```
 api/                 FastAPI app + worker (app/worker.py), Alembic migrations, tests,
                      scripts/llm_smoke.py, scripts/fake_jira.py,
-                     scripts/seed_demo.py (dashboard demo data)
+                     scripts/seed_demo.py (dashboard demo data),
+                     scripts/fake_llm.py, scripts/kb_backfill.py
+deploy/connectors/   connector documents for docker compose
 web/                 React SPA, served by nginx (which also proxies /api)
 deploy/helm/         Helm chart (api + web + ingress; migrations run in an initContainer)
 local-dev/           kind cluster + Taskfile to run the chart locally
@@ -103,3 +117,9 @@ docs/                setup guides
 Every API setting is a `PORTAL_*` environment variable. See [.env.example](.env.example). In
 Kubernetes, non-secret values go in `values.yaml → config`, and secrets go in the Secret named by
 `existingSecret`.
+
+Integrations are **connectors** (see PLAN.md §2 "Connectors"): list them under
+`values.yaml → connectors` (rendered into a ConfigMap, shown read-only in the UI, secrets through a
+`secretRef` to a Secret you create), or add them in **Admin → Connectors** (secrets encrypted with
+`PORTAL_CONNECTORS_ENCRYPTION_KEY`). Only the `llm` type exists so far; Jira and email still use
+their `PORTAL_*` settings.
