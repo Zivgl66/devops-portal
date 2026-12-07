@@ -106,7 +106,7 @@ tasks:
         --dry-run=client -o yaml | {{.KUBECTL}} apply -f -
       - >-
         {{.KUBECTL}} create secret generic fake-ops
-        --from-literal=token=REDACTED
+        --from-literal=token=REDACTED --from-literal=user=portal-agent
         --dry-run=client -o yaml | {{.KUBECTL}} apply -f -
 
   deploy:

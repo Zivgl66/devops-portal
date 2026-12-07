@@ -138,13 +138,13 @@ CATALOG: list[Entry] = [
         "jenkins",
         "Jenkins",
         "ci_cd",
-        "planned",
+        "built",
         5,
-        "Build status and console tails of failed builds (incl. the Nexus IQ report link); "
-        "trigger allowlisted jobs with allowed parameters.",
-        read_tools=("get_build", "console_tail", "nexus_iq_report_link"),
+        "Build results, pipeline stages and console tails (with the Nexus IQ report links). "
+        "Triggering allowlisted jobs comes with the approval flow.",
+        read_tools=("jenkins_build", "jenkins_console_tail"),
         write_tools=("trigger_job",),
-        config=("base_url", "jobs (allowlist + parameters)", "approvalMode"),
+        config=("base_url", "verify_tls", "read_jobs"),
         secrets=("user", "api_token"),
     ),
     Entry(

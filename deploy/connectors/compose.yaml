@@ -48,3 +48,16 @@ spec:
   secretRef:
     name: fake-ops
     keys: { token: token }
+---
+# Jenkins for the agent: scripts/fake_ops.py (job shop/checkout-api/main).
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: jenkins
+spec:
+  type: jenkins
+  config:
+    base_url: http://fake-ops:8080/jenkins
+  secretRef:
+    name: fake-ops
+    keys: { user: user, api_token: token }

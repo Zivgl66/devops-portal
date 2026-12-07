@@ -5,7 +5,7 @@ import { signInAs, signOut } from "./helpers";
 
 // Runs against the compose stack (and kind): the llm connector points at scripts/fake_llm.py, the
 // kubernetes connector at a cluster with namespace "shop" (checkout-api crash-looping) and argocd at
-// scripts/fake_ops.py.
+// scripts/fake_ops.py (so is jenkins).
 test("the diagnosis agent investigates a ticket and its result can be shared", async ({ page, request }) => {
   const tag = Date.now().toString(36);
   const ada = await apiAs(request, "admin");
@@ -15,6 +15,7 @@ test("the diagnosis agent investigates a ticket and its result can be shared", a
     infra: {
       kubernetes: { namespace: "shop", deployment: "checkout-api", label_selector: "app=checkout-api" },
       argocd: { app: "checkout-api" },
+      jenkins: { job: "shop/checkout-api/main" },
     },
   });
   const uma = await apiAs(request, "user");
@@ -38,6 +39,8 @@ test("the diagnosis agent investigates a ticket and its result can be shared", a
   await expect(card.getByText("Done")).toBeVisible({ timeout: 30_000 });
   await expect(steps.getByText(/Read container logs: shop · checkout-api-.* · previous run/)).toBeVisible();
   await expect(steps.getByText("Checked the Argo CD app")).toBeVisible();
+  await expect(steps.getByText("Checked the Jenkins build")).toBeVisible();
+  await expect(card.getByTestId("agent-result")).toContainText("drop PAYMENTS_API_URL");
   await expect(card.getByTestId("agent-result")).toContainText("Degraded");
   const result = card.getByTestId("agent-result");
   await expect(result.getByText("Likely root cause")).toBeVisible();

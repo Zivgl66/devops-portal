@@ -296,7 +296,12 @@ def _evidence(done: dict[str, str]) -> list[str]:
                      f"deploy {_field(a, 'finished') or '?'}")  # fmt: skip
     if "jenkins_build" in done:
         b = done["jenkins_build"]
-        lines.append(f"- jenkins: build {_field(b, 'url') or '?'} result {_field(b, 'result')}")
+        lines.append(f"- jenkins: build {_field(b, 'url') or '?'} result {_field(b, 'result')}, "
+                     f"change: {_field(b, 'message') or '?'}")  # fmt: skip
+    if "jenkins_console_tail" in done:
+        links = re.search(r"Nexus IQ reports: (\S+)", done["jenkins_console_tail"])
+        if links:
+            lines.append(f"- nexus iq report: {links.group(1).rstrip(',')}")
     pods = done.get("k8s_list_pods", "")
     if pods:
         reason = re.search(r'"reason": "([A-Za-z]+)"', pods)
@@ -318,8 +323,9 @@ def _evidence(done: dict[str, str]) -> list[str]:
         ("cloudwatch_logs_insights", "cloudwatch"),
     ):
         if tool in done:
-            hit = re.search(r"(ERROR[^\"\\n]{0,120}|\"alertname\": \"[^\"]+\")", done[tool])
-            lines.append(f"- {label}: {hit.group(1) if hit else done[tool][:120]}")
+            hit = re.search(r"(ERROR[ :][^\"\\n]{0,120}|\"alertname\": \"[^\"]+\")", done[tool])
+            found = hit.group(1) if hit else _field(done[tool], "message")
+            lines.append(f"- {label}: {found or done[tool][:120]}")
     if "nexus_iq_report" in done:
         n = done["nexus_iq_report"]
         for cve_id, owner in re.findall(r'"cve": "([^"]+)".*?"owner": "([a-z]+)"', n, re.S)[:5]:

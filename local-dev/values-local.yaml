@@ -63,6 +63,13 @@ connectors:
     secretRef:
       name: fake-ops
       keys: { token: token }
+  - name: jenkins
+    type: jenkins
+    config:
+      base_url: http://fake-ops:8080/jenkins
+    secretRef:
+      name: fake-ops
+      keys: { user: user, api_token: token }
 
 agent:
   kubernetes:

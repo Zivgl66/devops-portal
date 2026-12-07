@@ -5,6 +5,10 @@ import httpx
 import pytest
 
 from app.agent import runner
+from app.agent.core import ToolContext, ToolError
+from app.agent.infra import ServiceInfra
+from app.agent.tools import TOOLS
+from app.connectors.store import Resolved
 from app.connectors.types import REGISTRY
 from scripts import fake_ops
 from tests.conftest import make_settings
@@ -116,4 +120,75 @@ async def test_argocd_allowlist_and_errors(env, db):
 )
 async def test_argocd_connection_test(token, ok, text):
     result = await check("argocd", {"base_url": f"{OPS}/argocd"}, {"token": token})
+    assert result[0] is ok and text in result[1]
+
+
+def tool_ctx(kind: str, config: dict, secrets: dict, infra: dict | None = None) -> ToolContext:
+    """A bare ToolContext with one connector, for calling a tool with explicit arguments."""
+    kt = REGISTRY[kind]
+    conn = Resolved(kind, kind, "ui", True, kt.config_model.model_validate(config), secrets)
+    return ToolContext(None, None, None, ServiceInfra.model_validate(infra or {}), "OPS",
+                       connectors={kind: [conn]}, transports={kind: ops()})  # fmt: skip
+
+
+async def call(ctx: ToolContext, name: str, args: dict) -> str:
+    tool = next(t for t in TOOLS if t.name == name)
+    try:
+        return await tool.run(ctx, args)
+    finally:
+        await ctx.aclose()
+
+
+# --- Jenkins ------------------------------------------------------------------------------------
+
+JENKINS = {"base_url": f"{OPS}/jenkins"}
+JENKINS_SECRETS = {"user": "portal-agent", "api_token": "t0k"}
+
+
+async def test_jenkins_build_and_console_in_a_run(env, db):
+    actors, app = env
+    await add_connector(actors, "jenkins", JENKINS, JENKINS_SECRETS)
+    key = await mapped_ticket(actors, {"jenkins": {"job": "shop/checkout-api/main"}},
+                              title="Nexus IQ flags a CVE in checkout")  # fmt: skip
+    result = await run(app, db, actors, key)
+    build = step(result, "jenkins_build")["output"]
+    assert '"result": "UNSTABLE"' in build and '"build": 42' in build
+    assert "Nexus IQ policy evaluation" in build and "#41 SUCCESS" in build
+    assert "drop PAYMENTS_API_URL" in build
+    console = step(result, "jenkins_console_tail")
+    assert console["input"] == {"lines": 80}
+    assert "Nexus IQ reports: https://iq.example/ui/links/" in console["output"]
+    assert "earlier lines not shown" in console["output"]
+    assert "nexus iq report: https://iq.example" in result["result"]
+
+
+async def test_jenkins_explicit_build_allowlist_and_paths():
+    infra = {"jenkins": {"job": "shop/checkout-api/main"}}
+    out = await call(tool_ctx("jenkins", JENKINS, JENKINS_SECRETS, infra), "jenkins_build",
+                     {"build": "lastSuccessfulBuild"})  # fmt: skip
+    assert '"build": 41' in out and '"result": "SUCCESS"' in out
+    out = await call(tool_ctx("jenkins", JENKINS, JENKINS_SECRETS, infra), "jenkins_console_tail",
+                     {"build": "41", "lines": 5})  # fmt: skip
+    assert "Finished: SUCCESS" in out and "Nexus IQ reports" not in out
+
+    limited = {**JENKINS, "read_jobs": ["platform/*"]}
+    with pytest.raises(ToolError, match="allowlist"):
+        await call(tool_ctx("jenkins", limited, JENKINS_SECRETS, infra), "jenkins_build", {})
+    for bad in ({"job": "../../script"}, {"build": "1; rm"}):
+        with pytest.raises(ToolError, match="invalid job path|build must be"):
+            await call(tool_ctx("jenkins", JENKINS, JENKINS_SECRETS, infra), "jenkins_build", bad)
+    with pytest.raises(ToolError, match="not found"):
+        await call(tool_ctx("jenkins", JENKINS, JENKINS_SECRETS, infra), "jenkins_build",
+                   {"build": "7"})  # fmt: skip
+    with pytest.raises(ToolError, match="no Jenkins mapping"):
+        await call(tool_ctx("jenkins", JENKINS, JENKINS_SECRETS), "jenkins_build", {})
+
+
+@pytest.mark.parametrize(
+    ("token", "ok", "text"),
+    [("t0k", True, "signed in as portal-agent; 2 top-level jobs"),
+     ("forbidden", False, "not allowed (403)")],
+)  # fmt: skip
+async def test_jenkins_connection_test(token, ok, text):
+    result = await check("jenkins", JENKINS, {"user": "portal-agent", "api_token": token})
     assert result[0] is ok and text in result[1]

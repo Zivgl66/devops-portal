@@ -28,7 +28,7 @@ possible). Set per connector, per action and per repo/job; the most specific set
 | Notifications | `email` | settings (Phase 2) | – | – |
 | Source control | `bitbucket` | planned (Phase 5) | get_file, list_commits, get_pull_request | open_pr |
 | Source control | `azure_devops` | planned (Phase 5) | get_file, list_commits, get_pull_request | open_pr |
-| CI/CD | `jenkins` | planned (Phase 5) | get_build, console_tail, nexus_iq_report_link | trigger_job |
+| CI/CD | `jenkins` | **built** (read) | jenkins_build, jenkins_console_tail | trigger_job (next) |
 | CI/CD | `argocd` | **built** | argocd_app_status | – |
 | Observability | `prometheus` | planned (Phase 5) | query, query_range, alerts | – |
 | Observability | `loki` | planned (Phase 5) | query_logs | – |
@@ -139,12 +139,24 @@ Azure DevOps Services **and** on-prem Azure DevOps Server / TFS. Yours is **Azur
 
 ## CI/CD
 
-### `jenkins`: Jenkins (planned, Phase 5)
+### `jenkins`: Jenkins (built: read; triggers next)
 
-- **Read:** `get_build`, `console_tail` (failed builds), `nexus_iq_report_link`
-- **Write:** `trigger_job`: only allowlisted jobs, only allowed parameters and values
-- **Config:** `base_url`, `jobs` (allowlist with parameters), `approvalMode`
-- **Secrets:** `user`, `api_token` (Build permission on the allowlisted jobs only)
+| Tool | What it reads |
+| --- | --- |
+| `jenkins_build` | a build (default `lastBuild`): result, start, duration, causes, parameters, the Git revision and changes, pipeline stages (stage view plugin), and the job's recent results |
+| `jenkins_console_tail` | the end of the console log (10-300 lines), its first error lines, and any Nexus IQ report links it printed |
+
+| Config | Meaning |
+| --- | --- |
+| `base_url` | Jenkins URL, e.g. `https://jenkins.example` |
+| `verify_tls` | check the server certificate (default on) |
+| `read_jobs` | glob allowlist over job paths the agent may read (default `*`), e.g. `shop/*` |
+
+**Secrets:** `user` and `api_token` (Basic auth). Give that user Overall/Read and Job/Read
+only; it gets Job/Build on the allowlisted jobs once job triggers (with approval) arrive.
+
+**Map a service** in Where it runs › Jenkins: `job` is the job path with folders,
+e.g. `shop/checkout-api/main` (→ `/job/shop/job/checkout-api/job/main`).
 
 ### `argocd`: Argo CD (built)
 

@@ -371,3 +371,21 @@ async def test_namespace_guard():
     assert pods[0]["containers"][0]["reason"] == "CrashLoopBackOff"
     assert pods[0]["containers"][0]["restarts"] == 14
     await client.aclose()
+
+
+async def test_logs_fall_back_when_the_previous_run_is_gone(env, db, monkeypatch):
+    """On a real cluster the crashed container can already be removed: read the current run."""
+    actors, app = env
+    pod = "checkout-api-7d9f8b6c5-x2k4p"
+    logs = dict(fake_k8s.LOGS)
+    logs[(pod, True)] = f"unable to retrieve container logs for containerd://{'a' * 12}"
+    logs[(pod, False)] = "2026-12-07T10:00:30Z ERROR config: PAYMENTS_API_URL is not set\n"
+    monkeypatch.setattr(fake_k8s, "LOGS", logs)
+    await add_cluster(actors)
+    key = await ticket_for(actors, await add_service(actors))
+    await start(actors, key)
+    assert await run_queued(app, db) == "succeeded"
+    run = (await state(actors, key))["runs"][0]
+    step = next(s for s in run["steps"] if s["tool"] == "k8s_pod_logs" and s["kind"] == "tool_call")
+    assert step["output"].startswith("(the previous run's log is gone")
+    assert "PAYMENTS_API_URL" in step["output"] and not step["is_error"]

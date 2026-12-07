@@ -103,9 +103,19 @@ async def _deployment(ctx: ToolContext, a: dict[str, Any]) -> str:
 async def _pod_logs(ctx: ToolContext, a: dict[str, Any]) -> str:
     c = ctx.cluster(a.get("cluster"))
     ns = ctx.namespace(c, a["namespace"])
-    logs = await _k8s(
-        lambda: c.client.pod_logs(ns, a["pod"], a.get("container"), bool(a.get("previous")))
-    )
+    previous = bool(a.get("previous"))
+    try:
+        logs = await _k8s(lambda: c.client.pod_logs(ns, a["pod"], a.get("container"), previous))
+        gone = previous and (logs or "").startswith("unable to retrieve container logs")
+    except ToolError:
+        if not previous:
+            raise
+        gone = True
+    if gone:
+        # the kubelet already removed the crashed container; a crash-looping pod's current run
+        # usually prints the same lines
+        logs = await _k8s(lambda: c.client.pod_logs(ns, a["pod"], a.get("container"), False))
+        return "(the previous run's log is gone; this is the current run)\n" + (logs or "")
     return logs or "(no log output)"
 
 
