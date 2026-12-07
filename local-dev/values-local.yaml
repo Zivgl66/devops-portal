@@ -49,8 +49,22 @@ connectors:
       name: llm-gateway
       keys: { api_key: api-key }
 
-# Created by `task secret` (database URL + dev sign-in secret)
+# Created by `task secret` (dev sign-in secret, Jira token, connector encryption key)
 existingSecret: devops-portal
+
+# The in-cluster Postgres pod (pgvector image, manifests/postgres.yaml), through the same
+# external-database settings a real deployment uses for AWS RDS. No TLS locally.
+database:
+  host: postgres
+  port: 5432
+  name: devops_portal
+  user: portal
+  passwordSecret:
+    name: postgres # the Secret manifests/postgres.yaml creates
+    key: POSTGRES_PASSWORD
+  sslmode: disable
+  poolSize: 3
+  maxOverflow: 5
 
 ingress:
   enabled: false

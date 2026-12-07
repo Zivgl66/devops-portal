@@ -6,6 +6,7 @@ import {
   House,
   Inbox,
   LogOut,
+  Brain,
   Menu,
   Plug,
   Server,
@@ -60,6 +61,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { to: "/admin/sla", label: "SLA targets", icon: Timer, minRole: "admin" },
       { to: "/admin/users", label: "Users & teams", icon: Users, minRole: "admin" },
       { to: "/admin/connectors", label: "Connectors", icon: Plug, minRole: "admin" },
+      { to: "/admin/memory", label: "Memory", icon: Brain, minRole: "admin" },
     ],
   },
 ];

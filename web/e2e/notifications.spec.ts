@@ -18,7 +18,11 @@ const P1 = (title: string) => ({
 test("a P1 rings the team's bell live, emails them, and starts the SLA clock", async ({ browser, request }) => {
   const cole = await (await browser.newContext()).newPage();
   await signInAs(cole, "Cole Contributor");
-  const before = ((await (await apiAs(request, "contributor")).get("/api/notifications")) as { unread: number }).unread;
+  // start from an empty bell: past runs can leave more than 99 unread, which shows as "99+"
+  const coleApi = await apiAs(request, "contributor");
+  await coleApi.post("/api/notifications/read-all");
+  await cole.reload();
+  const before = ((await coleApi.get("/api/notifications")) as { unread: number }).unread;
   // the sidebar bell (a second one lives in the hidden mobile header)
   const bellCount = () => cole.getByTestId("bell-count").first();
 

@@ -40,9 +40,11 @@ spec:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
+            {{- include "portal.dbCaMounts" . | nindent 12 }}
             {{- include "portal.connectorMounts" . | nindent 12 }}
       volumes:
         - { name: tmp, emptyDir: {} }
+        {{- include "portal.dbCaVolumes" . | nindent 8 }}
         {{- include "portal.connectorVolumes" . | nindent 8 }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

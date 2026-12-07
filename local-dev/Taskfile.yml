@@ -15,7 +15,6 @@ vars:
   FAKE_JIRA_URL: http://localhost:3042
   POSTGRES_IMAGE: pgvector/pgvector:pg16
   MAILPIT_IMAGE: axllent/mailpit:latest
-  DB_URL: postgresql+asyncpg://portal:REDACTED@postgres:5432/devops_portal
   KUBECTL: kubectl --context {{.CONTEXT}} -n {{.NS}}
   HELM: helm --kube-context {{.CONTEXT}} -n {{.NS}}
   # How to run uv; e.g. `task test UV="py -3.11 -m uv"` where uv isn't on PATH
@@ -85,12 +84,11 @@ tasks:
       - "{{.KUBECTL}} rollout status deployment/fake-llm --timeout=120s"
 
   secret:
-    desc: Create the portal's Secret (database URL and dev sign-in secret)
+    desc: Create the portal's Secrets (dev sign-in, Jira token, connector key, LLM gateway key)
     cmds:
       - task: namespace
       - >-
         {{.KUBECTL}} create secret generic {{.RELEASE}}
-        --from-literal=PORTAL_DATABASE_URL={{.DB_URL}}
         --from-literal=PORTAL_DEV_AUTH_SECRET=REDACTED
         --from-literal=PORTAL_JIRA_TOKEN=REDACTED
         --from-literal=PORTAL_CONNECTORS_ENCRYPTION_KEY=REDACTED

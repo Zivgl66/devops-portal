@@ -115,10 +115,15 @@ export function KnownFixesPanel({
                 )}
               </div>
               {fix.cause && <p className="mt-1 text-sm text-slate-600">{fix.cause}</p>}
-              <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-800">
-                <span className="font-medium">What fixed it: </span>
-                {fix.fix}
-              </p>
+              {!fix.ticket_key && !fix.cause && fix.problem && (
+                <p className="mt-1 text-sm text-slate-600">{fix.problem}</p>
+              )}
+              {fix.fix && (
+                <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-800">
+                  <span className="font-medium">What fixed it: </span>
+                  {fix.fix}
+                </p>
+              )}
               <Button
                 size="sm"
                 variant="secondary"

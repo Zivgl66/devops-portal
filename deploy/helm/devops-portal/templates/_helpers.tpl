@@ -43,6 +43,37 @@ envFrom:
       name: {{ include "portal.fullname" . }}
   - secretRef:
       name: {{ .Values.existingSecret }}
+{{- if .Values.database.host }}
+env:
+  - name: PORTAL_DATABASE_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: {{ .Values.database.passwordSecret.name | default .Values.existingSecret }}
+        key: {{ .Values.database.passwordSecret.key }}
+{{- end }}
+{{- end -}}
+
+{{/* The database CA bundle (e.g. the RDS global bundle), when one is configured. */}}
+{{- define "portal.dbCaMounts" -}}
+{{- with .Values.database.caBundle }}
+{{- if or .configMap .secret }}
+- { name: db-ca, mountPath: /etc/portal/db-ca, readOnly: true }
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- define "portal.dbCaVolumes" -}}
+{{- with .Values.database.caBundle }}
+{{- if .configMap }}
+- name: db-ca
+  configMap:
+    name: {{ .configMap }}
+{{- else if .secret }}
+- name: db-ca
+  secret:
+    secretName: {{ .secret }}
+{{- end }}
+{{- end }}
 {{- end -}}
 
 {{/* Connectors (see api/app/connectors/store.py): the ConfigMap plus every Secret a connector's

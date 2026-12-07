@@ -12,6 +12,23 @@ data:
   {{- range $key, $value := .Values.config }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}
+  {{- with .Values.database }}
+  {{- if .host }}
+  # external database (e.g. AWS RDS); the password comes from a Secret key (see portal.apiEnv)
+  PORTAL_DATABASE_HOST: {{ .host | quote }}
+  PORTAL_DATABASE_PORT: {{ .port | quote }}
+  PORTAL_DATABASE_NAME: {{ .name | quote }}
+  PORTAL_DATABASE_USER: {{ required "database.user is required with database.host" .user | quote }}
+  PORTAL_DATABASE_SSLMODE: {{ .sslmode | quote }}
+  {{- if or .caBundle.configMap .caBundle.secret }}
+  PORTAL_DATABASE_SSL_ROOT_CERT: {{ printf "/etc/portal/db-ca/%s" .caBundle.key | quote }}
+  {{- end }}
+  PORTAL_DATABASE_POOL_SIZE: {{ .poolSize | quote }}
+  PORTAL_DATABASE_MAX_OVERFLOW: {{ .maxOverflow | quote }}
+  PORTAL_DATABASE_STATEMENT_TIMEOUT_MS: {{ .statementTimeoutMs | quote }}
+  PORTAL_DATABASE_DIRECT_HOST: {{ .directHost | quote }}
+  {{- end }}
+  {{- end }}
   PORTAL_STORAGE_BACKEND: {{ $s.backend | quote }}
   PORTAL_STORAGE_LOCAL_PATH: "/data/attachments"
   PORTAL_MAX_ATTACHMENT_MB: {{ $s.maxAttachmentMb | quote }}

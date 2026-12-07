@@ -85,3 +85,24 @@ test("admins see connectors and can test them", async ({ page }) => {
   // no Edit/Delete for a Git-managed connector
   await expect(list.getByRole("button", { name: "Edit" })).toHaveCount(0);
 });
+
+test("a runbook added to memory is suggested to requesters", async ({ page }) => {
+  const tag = `quokka${Date.now().toString(36)}`;
+  await signInAs(page, "Ada Admin");
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Memory" }).click();
+  await page.getByRole("button", { name: "Add to memory" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Title").fill(`${tag} queue consumers stall after a broker restart`);
+  await dialog.getByLabel("Content").fill(`The ${tag} consumers keep stale broker connections after a restart.`);
+  await dialog.getByLabel("What to do").fill(`Restart the ${tag} consumer deployment.`);
+  await dialog.getByLabel(/Shareable with requesters/).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText(`${tag} queue consumers stall after a broker restart`)).toBeVisible();
+  await signOut(page);
+
+  await signInAs(page, "Uma User");
+  await page.goto("/requests/new?type=problem");
+  await page.getByLabel("Title").fill(`${tag} consumers stall after the broker restart`);
+  const panel = page.getByTestId("known-fixes");
+  await expect(panel.getByText(`Restart the ${tag} consumer deployment.`)).toBeVisible({ timeout: 15_000 });
+});

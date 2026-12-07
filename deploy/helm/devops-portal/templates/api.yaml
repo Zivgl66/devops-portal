@@ -37,6 +37,7 @@ spec:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
+            {{- include "portal.dbCaMounts" . | nindent 12 }}
       {{- end }}
       containers:
         - name: api
@@ -57,12 +58,14 @@ spec:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
+            {{- include "portal.dbCaMounts" . | nindent 12 }}
             {{- include "portal.connectorMounts" . | nindent 12 }}
             {{- if eq .Values.storage.backend "local" }}
             - { name: attachments, mountPath: /data/attachments }
             {{- end }}
       volumes:
         - { name: tmp, emptyDir: {} }
+        {{- include "portal.dbCaVolumes" . | nindent 8 }}
         {{- include "portal.connectorVolumes" . | nindent 8 }}
         {{- if eq .Values.storage.backend "local" }}
         - name: attachments

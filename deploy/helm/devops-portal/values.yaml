@@ -74,6 +74,34 @@ config:
   # where the chart mounts the connectors below (leave as is)
   PORTAL_CONNECTORS_PATH: /etc/portal/connectors
 
+# The database: Postgres 16 with pgvector. Production: AWS RDS for PostgreSQL (see
+# docs/aws-setup.md). Leave `host` empty to use PORTAL_DATABASE_URL from existingSecret instead
+# (local-dev / kind).
+database:
+  host: "" # e.g. portal.xxxxxxxx.eu-west-1.rds.amazonaws.com, or an RDS Proxy endpoint
+  port: 5432
+  name: devops_portal
+  user: portal_app
+  # The password is read from a Secret key, never from values. name "" = existingSecret.
+  passwordSecret:
+    name: ""
+    key: PORTAL_DATABASE_PASSWORD
+  # disable | require | verify-ca | verify-full. RDS: verify-full with the RDS CA bundle.
+  sslmode: verify-full
+  # A ConfigMap or Secret holding the CA bundle (e.g. AWS's global-bundle.pem), mounted at
+  # /etc/portal/db-ca/<key>. Without one, the system trust store is used.
+  caBundle:
+    configMap: ""
+    secret: ""
+    key: ca.pem
+  poolSize: 5 # per process (each api replica and worker)
+  maxOverflow: 10
+  statementTimeoutMs: 0 # 0 = the server's default
+  # With an RDS Proxy as `host`, set this to the instance or cluster endpoint: the notification
+  # listener, the worker and migrations hold session state (LISTEN, advisory locks), which pins
+  # proxy connections, so they connect directly.
+  directHost: ""
+
 # Integrations managed in Git (rendered into a ConfigMap; shown read-only in Admin > Connectors).
 # Each entry becomes a `kind: Connector` document; `secretRef` names a Secret you create, mounted
 # at /etc/portal/secrets/<name>, and `keys` maps the connector's secret fields to keys in it.
@@ -93,9 +121,23 @@ connectors: []
 #    secretRef:
 #      name: devops-portal-llm
 #      keys: { api_key: api-key }
+#  # Direct Bedrock instead of LiteLLM: provider bedrock, model "anthropic.claude-opus-5-5" (or an
+#  # inference profile ARN), aws_region; keys { aws_access_key_id: ..., aws_secret_access_key: ... }
+#  - name: embeddings
+#    type: embeddings
+#    config:
+#      provider: litellm              # litellm | bedrock | openai
+#      base_url: https://litellm.example.internal
+#      model: titan-embed-v2          # proxy alias, or amazon.titan-embed-text-v2:0 with bedrock
+#      dimensions: 1024               # Titan V2: 256, 512 or 1024
+#      batch_size: 64
+#    secretRef:
+#      name: devops-portal-llm
+#      keys: { api_key: api-key }
 
 # Secret settings come from a Secret you create (secret store / ExternalSecrets / sealed secrets).
-# Keys it can hold: PORTAL_DATABASE_URL (postgresql+asyncpg://..., required), PORTAL_JIRA_TOKEN,
+# Keys it can hold: PORTAL_DATABASE_URL (postgresql+asyncpg://..., when database.host is empty),
+# the database password (key database.passwordSecret.key, when database.host is set), PORTAL_JIRA_TOKEN,
 # PORTAL_SMTP_PASSWORD, PORTAL_GRAPH_CLIENT_SECRET, PORTAL_LLM_API_KEY, AWS_* (if not using IRSA),
 # PORTAL_CONNECTORS_ENCRYPTION_KEY (a Fernet key; needed to save connector secrets from the UI).
 existingSecret: devops-portal
