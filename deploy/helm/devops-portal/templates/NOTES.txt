@@ -4,6 +4,12 @@ DevOps Portal {{ .Chart.AppVersion }} is deployed.
   URL: http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}
 {{- end }}
 
-Before the API can start, the Secret "{{ .Values.existingSecret }}" must exist in this namespace
-with at least PORTAL_DATABASE_URL. Add the URL above as a SPA redirect URI on the Entra app
-registration (see docs/entra-setup.md).
+{{- if .Values.database.host }}
+Database: {{ .Values.database.host }} ({{ .Values.database.sslmode }}). The password comes from the
+Secret "{{ .Values.database.passwordSecret.name | default .Values.existingSecret }}" (key
+{{ .Values.database.passwordSecret.key }}); the database needs the pgvector extension (docs/aws-setup.md).
+{{- else }}
+Before the API can start, the Secret "{{ .Values.existingSecret }}" must hold PORTAL_DATABASE_URL
+(or set database.host for an external database such as RDS: docs/aws-setup.md).
+{{- end }}
+Add the URL above as a SPA redirect URI on the Entra app registration (see docs/entra-setup.md).
