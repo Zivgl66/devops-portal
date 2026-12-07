@@ -1,6 +1,6 @@
 # devops-portal: Plan
 
-> Status (2026-12-06): **Phases 0, 1 and 2 are built.** Open questions in §7 use their defaults until
+> Status (2026-12-07): **Phases 0–3 are built.** Open questions in §7 use their defaults until
 > answered. `local-dev/` runs the Helm chart on a kind cluster (`task up`), and CI does the same.
 > Name is a working title; renaming later only touches the repo, the chart and the UI title.
 
@@ -271,9 +271,27 @@ unit tests.
     Local email goes to Mailpit. Local Jira is a fake (`api/scripts/fake_jira.py`).
   - Resolved tickets auto-close after 7 days (`PORTAL_AUTO_CLOSE_DAYS`).
 
-### Phase 3: Dashboard
+### Phase 3: Dashboard ✅
 - Everything in §2 "Dashboard", backed by `ticket_events`, with filters and CSV export.
 - **Done when:** a seeded demo dataset renders every chart and the numbers match hand-checked SQL.
+- *As built:* `GET /api/dashboard/{volume,why,speed,people,options}` and
+  `GET /api/dashboard/export/{table}.csv` (Contributor/Admin), computed in
+  `api/app/services/metrics.py`. `api/tests/test_dashboard.py` checks every metric against a
+  hand-built dataset (and a few against hand-written SQL); `web/e2e/dashboard.spec.ts` checks the
+  page. `scripts/seed_demo.py` makes the demo dataset. No schema change was needed.
+  Definitions and differences from the plan:
+  - **Flow vs snapshot.** The date range applies to flow numbers (opened, done, MTTA, MTTR, SLA,
+    reasons, reopen rate, time in status, closed per person). Backlog, aging, open load and
+    "working on now" are always *right now*; the other filters still apply. Days are UTC;
+    ranges over 45 days are bucketed by week.
+  - **Done** = moves into resolved, rejected or duplicate (a ticket resolved twice counts twice).
+    **MTTA/MTTR** are wall-clock (MTTR includes waiting on the requester), shown as median,
+    average and 90th percentile. **SLA compliance** = met / (met + missed) over tickets opened in
+    the range; paused and still-running clocks count as pending, rejected/duplicate ones are left
+    out (same rules as the ticket page).
+  - **"Top recurring problems"** is a simple service × resolution-category ranking plus the
+    latest root causes; embedding clusters wait for Phase 4. The **AI tiles** wait for Phase 4 too.
+  - Filters are single-value (one type, team, service, priority or assignee at a time).
 
 ### Phase 4: AI assistant
 - LLM client (`litellm | anthropic | bedrock`), embeddings, resolution-summary drafting on close

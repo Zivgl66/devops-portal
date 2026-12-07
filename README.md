@@ -4,15 +4,17 @@ An internal portal where teams sign in with Microsoft Entra ID and open tickets 
 team: problems, bugs, feature requests and new services. The plan, decisions and phases are in
 [PLAN.md](PLAN.md).
 
-**Status:** Phase 2 (notifications, SLA, Jira) done. Built so far:
+**Status:** Phase 3 (the dashboard) done. Built so far:
 - **Phase 0:** Entra sign-in and roles, the app shell, the Helm chart, CI.
 - **Phase 1:** ticket types with an admin form builder, the request form, the workflow,
   assignment, comments and internal notes, attachments, watchers, the timeline, the queue,
   search, and admin pages for services, categories, users and teams.
 - **Phase 2:** the notification bell (live), email through a worker (SMTP/SES), per-person email
   settings, SLA timers with warnings and breach alerts, auto-close, and Jira Data Center links.
+- **Phase 3:** the metrics dashboard for the DevOps team (volume, reasons, MTTA/MTTR, SLA
+  compliance, aging, time in status, workload), with filters and CSV export.
 
-Next is Phase 3: the dashboard.
+Next is Phase 4: the AI assistant.
 
 ## Run it locally
 
@@ -40,6 +42,11 @@ docker compose up -d --build
 
 Compose also runs the **worker** (email, SLA alerts, Jira sync). Email setup for real
 deployments (SES) and Jira Data Center are covered in [docs/integrations.md](docs/integrations.md).
+
+**Demo data for the dashboard:** `docker compose exec api python -m scripts.seed_demo` adds
+about 330 realistic tickets over the last 90 days (run it again to replace them; `--remove`
+deletes them; other tickets are never touched). Then sign in as Cole Contributor or Ada Admin
+and open http://localhost:3030/dashboard.
 
 In dev mode the sign-in page lets you pick a persona: **Ada Admin**, **Cole Contributor**
 (DevOps team), **Uma User** (Payments) or **Dan Data** (Data). To use real Entra sign-in, follow
@@ -82,7 +89,8 @@ streaming, plus embeddings.
 
 ```
 api/                 FastAPI app + worker (app/worker.py), Alembic migrations, tests,
-                     scripts/llm_smoke.py, scripts/fake_jira.py
+                     scripts/llm_smoke.py, scripts/fake_jira.py,
+                     scripts/seed_demo.py (dashboard demo data)
 web/                 React SPA, served by nginx (which also proxies /api)
 deploy/helm/         Helm chart (api + web + ingress; migrations run in an initContainer)
 local-dev/           kind cluster + Taskfile to run the chart locally
