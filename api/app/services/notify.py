@@ -45,6 +45,7 @@ KIND_CATEGORY = {
     "sla_warning": "sla",
     "sla_breach": "sla",
     "jira": "status",
+    "kb_draft": "assigned",
 }
 
 

@@ -10,6 +10,8 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
+import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -26,7 +28,10 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.config import Settings
+from app.llm.client import Embedder, make_llm_client, test_http_client
 from app.main import create_app
+from app.services.assistant import Assistant
+from scripts import fake_llm
 
 TEST_DB_URL = os.environ.get(
     "PORTAL_TEST_DATABASE_URL",
@@ -66,9 +71,31 @@ def make_settings(**overrides: Any) -> Settings:
         "database_url": TEST_DB_URL,
         "auth_mode": "dev",
         "dev_auth_secret": "REDACTED",
+        # the assistant talks to scripts/fake_llm.py in-process (see make_assistant)
+        "llm_provider": "litellm",
+        "llm_base_url": "http://fake-llm",
+        "llm_api_key": "REDACTED",
+        "llm_embedding_model": "fake-embed",
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
+
+
+def make_assistant(settings: Settings) -> Assistant:
+    """The real Assistant, wired to the fake gateway app without a network."""
+    client = (
+        make_llm_client(
+            settings, http_client=test_http_client(httpx2.ASGITransport(app=fake_llm.app))
+        )
+        if settings.llm_configured
+        else None
+    )
+    embedder = (
+        Embedder(settings, transport=httpx.ASGITransport(app=fake_llm.app))
+        if settings.embeddings_configured
+        else None
+    )
+    return Assistant(settings, client, embedder)
 
 
 @pytest.fixture
@@ -97,7 +124,9 @@ async def app_factory(
 ) -> AsyncIterator[Callable[..., FastAPI]]:
     def build(**setting_overrides: Any) -> FastAPI:
         setting_overrides.setdefault("storage_local_path", str(tmp_path / "attachments"))
-        application = create_app(make_settings(**setting_overrides))
+        settings = make_settings(**setting_overrides)
+        application = create_app(settings)
+        application.state.assistant = make_assistant(settings)
         application.state.engine = engine
         application.state.sessionmaker = db
         return application

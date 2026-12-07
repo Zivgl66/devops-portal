@@ -759,3 +759,109 @@ async def ticket_rows(
         }
         for t in rows
     ]
+
+
+# --- AI assistant (Phase 4) ----------------------------------------------------------------
+
+
+class FeatureUsage(BaseModel):
+    feature: str
+    calls: int
+    input_tokens: int
+    output_tokens: int
+
+
+class FixCount(BaseModel):
+    title: str
+    count: int
+
+
+class Ai(BaseModel):
+    suggestions_shown: int  # request-form lookups that showed at least one known fix
+    deflections: int  # "This solved it": no ticket filed
+    escalated: int  # "I still need help"
+    deflection_rate: float | None  # deflections / suggestions_shown
+    chats: int
+    chat_questions: int
+    rated_up: int
+    rated_down: int
+    helpful_rate: float | None  # up / (up + down)
+    kb_approved: int  # right now
+    kb_waiting_review: int  # drafts nobody has approved yet, right now
+    usage: list[FeatureUsage]
+    top_fixes: list[FixCount]
+
+
+async def ai(session: AsyncSession, f: Filters) -> Ai:
+    """Assistant numbers for the date range. Only the type filter applies (to lookups made from
+    that ticket type's form); the others describe tickets, which these mostly aren't."""
+    from app.models import AiSuggestion, ChatMessage, ChatSession, KbEntry, LlmUsage
+
+    in_range = [AiSuggestion.created_at >= f.start, AiSuggestion.created_at < f.end]
+    if f.type_key:
+        in_range.append(AiSuggestion.type_key == f.type_key)
+    shown, solved, escalated = (
+        await session.execute(
+            select(
+                func.count(),
+                func.count().filter(AiSuggestion.outcome == "solved"),
+                func.count().filter(AiSuggestion.outcome == "escalated"),
+            ).where(*in_range)
+        )
+    ).one()
+    chats = await session.scalar(
+        select(func.count())
+        .select_from(ChatSession)
+        .where(ChatSession.created_at >= f.start, ChatSession.created_at < f.end)
+    )
+    msg_range = [ChatMessage.created_at >= f.start, ChatMessage.created_at < f.end]
+    questions, up, down = (
+        await session.execute(
+            select(
+                func.count().filter(ChatMessage.role == "user"),
+                func.count().filter(ChatMessage.rating == "up"),
+                func.count().filter(ChatMessage.rating == "down"),
+            ).where(*msg_range)
+        )
+    ).one()
+    kb = dict(
+        (await session.execute(select(KbEntry.status, func.count()).group_by(KbEntry.status))).all()
+    )
+    usage_rows = await session.execute(
+        select(
+            LlmUsage.feature,
+            func.count(),
+            func.coalesce(func.sum(LlmUsage.input_tokens), 0),
+            func.coalesce(func.sum(LlmUsage.output_tokens), 0),
+        )
+        .where(LlmUsage.created_at >= f.start, LlmUsage.created_at < f.end)
+        .group_by(LlmUsage.feature)
+        .order_by(LlmUsage.feature)
+    )
+    top = await session.execute(
+        select(KbEntry.title, func.count())
+        .select_from(AiSuggestion)
+        .join(KbEntry, KbEntry.id == AiSuggestion.solved_entry_id)
+        .where(*in_range, AiSuggestion.outcome == "solved")
+        .group_by(KbEntry.id, KbEntry.title)
+        .order_by(func.count().desc(), KbEntry.title)
+        .limit(10)
+    )
+    return Ai(
+        suggestions_shown=shown,
+        deflections=solved,
+        escalated=escalated,
+        deflection_rate=round(solved / shown, 4) if shown else None,
+        chats=chats or 0,
+        chat_questions=questions,
+        rated_up=up,
+        rated_down=down,
+        helpful_rate=_rate(up, down),
+        kb_approved=kb.get("approved", 0),
+        kb_waiting_review=kb.get("draft", 0),
+        usage=[
+            FeatureUsage(feature=r[0], calls=r[1], input_tokens=r[2], output_tokens=r[3])
+            for r in usage_rows.all()
+        ],
+        top_fixes=[FixCount(title=t, count=n) for t, n in top.all()],
+    )

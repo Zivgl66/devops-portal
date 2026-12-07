@@ -79,8 +79,36 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = "claude-opus-5-5"
+    # The chat widget can use a cheaper alias (PLAN.md open question 8); empty = llm_model.
+    llm_chat_model: str = ""
+    # Tried once when the main model declines a request (stop_reason "refusal"); empty = none.
+    llm_fallback_model: str = "claude-opus-4-8"
+    # output_config.effort for the assistant's calls; empty = the model's default.
+    llm_effort: str = "low"
     llm_embedding_model: str = ""
     aws_region: str = "us-east-1"
+
+    # --- AI assistant ---
+    assistant_enabled: bool = True
+    # Requests (chat messages + pre-submit lookups) per person per hour.
+    assistant_rate_limit_per_hour: int = 60
+    # Minimum cosine similarity for a knowledge-base entry to count as "this looks like it".
+    assistant_min_similarity: float = 0.4
+    assistant_max_suggestions: int = 3
+
+    @property
+    def llm_configured(self) -> bool:
+        if not self.assistant_enabled:
+            return False
+        return self.llm_provider != "litellm" or bool(self.llm_base_url)
+
+    @property
+    def embeddings_configured(self) -> bool:
+        return (
+            self.llm_configured
+            and self.llm_provider == "litellm"
+            and bool(self.llm_embedding_model)
+        )
 
     @property
     def api_scope(self) -> str:

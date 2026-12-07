@@ -12,8 +12,10 @@ from app.auth.principal import Role
 from app.config import Settings
 from app.forms import FormValidationError, clean_values, parse_fields
 from app.models import (
+    AiSuggestion,
     Comment,
     FormVersion,
+    KbEntry,
     ResolutionCategory,
     Service,
     Ticket,
@@ -171,6 +173,7 @@ async def create_ticket(
     priority: str,
     service_id: uuid.UUID | None,
     values: dict[str, Any],
+    suggestion_id: int | None = None,
 ) -> Ticket:
     ticket_type = await session.scalar(
         select(TicketType).where(TicketType.key == type_key, TicketType.is_active)
@@ -209,6 +212,8 @@ async def create_ticket(
     await session.flush()  # assigns id, number and created_at
     await sla.apply_policy(session, ticket)
     record(session, ticket, user.id, "created", {"type": ticket_type.name, "priority": priority})
+    if suggestion_id is not None:
+        await _attach_suggestion(session, ticket, user, suggestion_id)
 
     key = key_of(settings, ticket)
     team = f" ({user.team_name})" if user.team_name else ""
@@ -245,6 +250,36 @@ async def create_ticket(
     await session.commit()
     await session.refresh(ticket)
     return ticket
+
+
+async def _attach_suggestion(
+    session: AsyncSession, ticket: Ticket, user: CurrentUser, suggestion_id: int
+) -> None:
+    """The requester saw known fixes and said "I still need help": show the team what they saw."""
+    suggestion = await session.get(AiSuggestion, suggestion_id)
+    if suggestion is None or suggestion.user_id != user.id or suggestion.ticket_id is not None:
+        return
+    suggestion.outcome = "escalated"
+    suggestion.ticket_id = ticket.id
+    suggestion.decided_at = suggestion.decided_at or datetime.now(UTC)
+    ids = [uuid.UUID(i) for i in suggestion.entry_ids]
+    entries = (await session.scalars(select(KbEntry).where(KbEntry.id.in_(ids)))).unique().all()
+    shown = [
+        {"title": e.title, "ticket": e.ticket.number}
+        for e in sorted(entries, key=lambda e: ids.index(e.id))
+    ]
+    record(session, ticket, user.id, "ai_suggestion", {"entries": shown}, internal=True,
+           touch=False)  # fmt: skip
+
+
+async def queue_kb_draft(session: AsyncSession, ticket: Ticket) -> None:
+    """A resolved ticket gets a knowledge-base summary drafted by the worker (unless an approved
+    one exists already). Re-resolving after a reopen drafts again."""
+    entry = await session.scalar(select(KbEntry).where(KbEntry.ticket_id == ticket.id))
+    if entry is None:
+        session.add(KbEntry(ticket_id=ticket.id, status="pending"))
+    elif entry.status != "approved":
+        entry.status, entry.attempts, entry.last_error = "pending", 0, None
 
 
 # --- workflow ----------------------------------------------------------------------------
@@ -290,6 +325,7 @@ async def change_status(
         ticket.root_cause = root_cause.strip()
         ticket.resolution_notes = (resolution_notes or "").strip() or None
         ticket.resolved_at = now
+        await queue_kb_draft(session, ticket)
         data["category"] = category.name
         if ticket.resolution_notes:
             data["notes"] = ticket.resolution_notes

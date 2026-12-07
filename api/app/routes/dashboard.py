@@ -157,6 +157,12 @@ async def people(
     return Section(start=q.start, end=q.end, data=data)
 
 
+@router.get("/ai")
+async def ai(_: ContributorDep, session: SessionDep, q: Query_ = QueryDep) -> Section[metrics.Ai]:
+    data = await metrics.ai(session, q.filters)
+    return Section(start=q.start, end=q.end, data=data)
+
+
 # --- CSV -------------------------------------------------------------------------------------
 
 Rows = list[dict[str, Any]]
@@ -175,9 +181,13 @@ def _from(section: str, pick: Callable[[Any], Any]) -> Loader:
             data = await metrics.why(session, q.filters, prefix)
         elif section == "speed":
             data = await metrics.speed(session, q.filters, prefix, now)
+        elif section == "ai":
+            data = await metrics.ai(session, q.filters)
         else:
             data = await metrics.people(session, q.filters, prefix)
         picked = pick(data)
+        if isinstance(picked, dict):
+            return [picked]
         return _dump(picked if isinstance(picked, list) else [picked])
 
     return load
@@ -209,6 +219,9 @@ EXPORTS: dict[str, Loader] = {
     "load": _from("people", lambda d: d.load),
     "closed-by": _from("people", lambda d: d.closed_by),
     "working-on": _from("people", lambda d: d.working_on),
+    "ai": _from("ai", lambda d: d.model_dump(exclude={"usage", "top_fixes"})),
+    "ai-usage": _from("ai", lambda d: d.usage),
+    "ai-top-fixes": _from("ai", lambda d: d.top_fixes),
 }
 
 ExportName = Literal[
@@ -233,6 +246,9 @@ ExportName = Literal[
     "load",
     "closed-by",
     "working-on",
+    "ai",
+    "ai-usage",
+    "ai-top-fixes",
 ]
 
 

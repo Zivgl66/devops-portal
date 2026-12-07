@@ -8,7 +8,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.auth.entra import EntraVerifier
 from app.config import Settings, get_settings
 from app.db import make_engine, make_sessionmaker
-from app.routes import admin, auth, catalog, dashboard, health, me, notifications, sla, tickets
+from app.llm.client import make_embedder, make_llm_client
+from app.routes import (
+    admin,
+    assistant,
+    auth,
+    catalog,
+    dashboard,
+    health,
+    me,
+    notifications,
+    sla,
+    tickets,
+)
+from app.services.assistant import Assistant
 from app.services.graph import GraphClient
 from app.services.hub import NotificationHub
 from app.services.jira import make_jira
@@ -39,6 +52,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.graph.aclose()
         if app.state.jira is not None:
             await app.state.jira.aclose()
+        if app.state.assistant.embedder is not None:
+            await app.state.assistant.embedder.aclose()
         if owns_engine:
             await app.state.engine.dispose()
 
@@ -53,6 +68,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.storage = make_storage(settings)
     app.state.jira = make_jira(settings)
+    app.state.assistant = Assistant(
+        settings,
+        make_llm_client(settings) if settings.llm_configured else None,
+        make_embedder(settings),
+    )
     app.state.hub = None
     app.state.graph = None
     if settings.auth_mode == "entra":
@@ -80,6 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         notifications.router,
         sla.router,
         dashboard.router,
+        assistant.router,
         admin.router,
     ):
         app.include_router(router)

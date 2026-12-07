@@ -459,6 +459,8 @@ class TicketCreate(BaseModel):
     priority: Priority = "P3"
     service_id: uuid.UUID | None = None
     fields: dict[str, Any] = Field(default_factory=dict)
+    # the known-fix suggestion the requester saw before saying "I still need help"
+    suggestion_id: int | None = None
 
 
 @router.post("/tickets", status_code=status.HTTP_201_CREATED)
@@ -476,6 +478,7 @@ async def create_ticket(
             priority=body.priority,
             service_id=body.service_id,
             values=body.fields,
+            suggestion_id=body.suggestion_id,
         )
     except svc.TicketError as exc:
         raise _raise(exc) from exc

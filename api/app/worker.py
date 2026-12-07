@@ -1,4 +1,5 @@
-"""Background jobs: send queued email, watch SLA clocks, sync Jira, auto-close resolved tickets.
+"""Background jobs: send queued email, watch SLA clocks, sync Jira, auto-close resolved tickets,
+draft and embed knowledge-base summaries.
 
 Run with `python -m app.worker`. Several workers can run at once: email rows are claimed with
 FOR UPDATE SKIP LOCKED, and the other jobs take a Postgres advisory lock so only one worker runs
@@ -16,8 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, get_settings
 from app.db import make_engine, make_sessionmaker
-from app.models import EmailOutbox, Ticket
+from app.llm.client import EmbeddingError, make_embedder, make_llm_client
+from app.models import EmailOutbox, KbEntry, Ticket
 from app.services import jira_tickets, sla
+from app.services.assistant import Assistant, AssistantError
 from app.services.emails import Mailer, make_mailer
 from app.services.jira import JiraClient, JiraError, make_jira
 from app.services.notify import admins, key_of, notify, team_members
@@ -29,6 +32,8 @@ MAX_ATTEMPTS = 6
 LOCK_SLA = 0x5_1A
 LOCK_JIRA = 0x7_12A
 LOCK_CLOSE = 0xC_105E
+KB_BATCH = 5
+EMBED_BATCH = 50
 
 
 async def _try_lock(session: AsyncSession, key: int) -> bool:
@@ -212,6 +217,76 @@ async def auto_close(session: AsyncSession, settings: Settings, now: datetime) -
     return len(tickets)
 
 
+# --- knowledge base ----------------------------------------------------------------------------
+
+
+async def draft_kb(session: AsyncSession, settings: Settings, assistant: Assistant) -> int:
+    """Draft a summary for each newly resolved ticket and ask its assignee to review it."""
+    if not assistant.available:
+        return 0
+    entries = (
+        (
+            await session.scalars(
+                select(KbEntry)
+                .where(KbEntry.status == "pending")
+                .order_by(KbEntry.created_at)
+                .limit(KB_BATCH)
+                .with_for_update(skip_locked=True, of=KbEntry)
+            )
+        )
+        .unique()
+        .all()
+    )
+    done = 0
+    for entry in entries:
+        try:
+            await assistant.draft_entry(session, entry)
+        except AssistantError as exc:
+            entry.attempts += 1
+            entry.last_error = exc.message
+            if entry.attempts >= MAX_ATTEMPTS:
+                entry.status = "failed"
+            continue
+        done += 1
+        ticket = entry.ticket
+        await notify(
+            session, settings, [ticket.assignee], ticket=ticket, kind="kb_draft",
+            title=f"Review the knowledge-base summary for {key_of(settings, ticket)}",
+            body=f"{entry.title}\n\nApprove it on the ticket so the assistant can suggest the fix "
+            "to people with the same problem.",
+        )  # fmt: skip
+    await session.commit()
+    return done
+
+
+async def embed_kb(session: AsyncSession, assistant: Assistant) -> int:
+    """Embed approved entries that have no vector yet, or one from another embedding model."""
+    if assistant.embedder is None:
+        return 0
+    entries = (
+        (
+            await session.scalars(
+                select(KbEntry)
+                .where(
+                    KbEntry.status == "approved",
+                    KbEntry.embedding_model.is_distinct_from(assistant.embedder.model),
+                )
+                .limit(EMBED_BATCH)
+                .with_for_update(skip_locked=True, of=KbEntry)
+            )
+        )
+        .unique()
+        .all()
+    )
+    try:
+        done = await assistant.embed_entries(session, list(entries))
+    except EmbeddingError:
+        await session.rollback()
+        raise
+    await session.commit()
+    return done
+
+
 # --- loop --------------------------------------------------------------------------------------
 
 
@@ -220,6 +295,7 @@ async def run_once(
     settings: Settings,
     mailer: Mailer,
     jira: JiraClient | None,
+    assistant: Assistant | None = None,
 ) -> None:
     now = datetime.now(UTC)
     jobs = [
@@ -227,6 +303,9 @@ async def run_once(
         ("sla", lambda s: check_sla(s, settings, now)),
         ("auto-close", lambda s: auto_close(s, settings, now)),
     ]
+    if assistant is not None:
+        jobs.append(("kb-draft", lambda s: draft_kb(s, settings, assistant)))
+        jobs.append(("kb-embed", lambda s: embed_kb(s, assistant)))
     if jira is not None:
         jobs.append(("jira", lambda s: sync_jira(s, settings, jira, now)))
     for name, job in jobs:
@@ -249,6 +328,11 @@ async def main() -> None:
     sessions = make_sessionmaker(engine)
     mailer = make_mailer(settings)
     jira = make_jira(settings)
+    assistant = Assistant(
+        settings,
+        make_llm_client(settings) if settings.llm_configured else None,
+        make_embedder(settings),
+    )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -257,11 +341,13 @@ async def main() -> None:
     log.info("worker started (email=%s, jira=%s, every %ss)", settings.email_backend,
              "on" if jira else "off", settings.worker_interval_seconds)  # fmt: skip
     while not stop.is_set():
-        await run_once(sessions, settings, mailer, jira)
+        await run_once(sessions, settings, mailer, jira, assistant)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), settings.worker_interval_seconds)
     if jira is not None:
         await jira.aclose()
+    if assistant.embedder is not None:
+        await assistant.embedder.aclose()
     await engine.dispose()
     log.info("worker stopped")
 
