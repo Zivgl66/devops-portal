@@ -1,0 +1,66 @@
+# A broken app for the diagnosis agent to find (task demo): checkout-api exits at startup on a
+# missing setting and crash-loops. Its log prints a connection string with a password, which the
+# agent's redaction must hide. Runs from the portal's API image, already loaded into kind.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout-api
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: checkout-api
+  template:
+    metadata:
+      labels:
+        app: checkout-api
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: checkout-api
+          image: devops-portal-api:dev
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import sys, time
+              print("INFO starting checkout-api 1.4.2", flush=True)
+              print("INFO connecting to postgres://checkout:REDACTED@db:5432/checkout", flush=True)
+              time.sleep(2)
+              print("ERROR config: required variable PAYMENTS_API_URL is not set", flush=True)
+              sys.exit(1)
+          resources:
+            requests: { cpu: 5m, memory: 32Mi }
+            limits: { memory: 96Mi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cart-api
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cart-api
+  template:
+    metadata:
+      labels:
+        app: cart-api
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: cart-api
+          image: devops-portal-api:dev
+          imagePullPolicy: Never
+          command: ["python", "-c", "import time; print('INFO listening on :8080', flush=True); time.sleep(10**9)"]
+          resources:
+            requests: { cpu: 5m, memory: 32Mi }
+            limits: { memory: 96Mi }

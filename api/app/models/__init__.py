@@ -1,3 +1,4 @@
+from app.models.agent import AgentRun, AgentStep, AppSetting
 from app.models.assistant import AiSuggestion, ChatMessage, ChatSession, KbEntry, LlmUsage
 from app.models.base import Base
 from app.models.catalog import FormVersion, ResolutionCategory, Service, TicketType
@@ -7,6 +8,9 @@ from app.models.ticket import Attachment, Comment, Ticket, TicketEvent, Watcher
 from app.models.user import Team, User
 
 __all__ = [
+    "AgentRun",
+    "AgentStep",
+    "AppSetting",
     "AiSuggestion",
     "ChatMessage",
     "ChatSession",

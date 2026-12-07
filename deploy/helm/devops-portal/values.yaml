@@ -156,6 +156,16 @@ ingress:
   #  - secretName: devops-portal-tls
   #    hosts: [devops-portal.example.internal]
 
+# The diagnosis agent reading the cluster the portal runs in (a `kubernetes` connector with
+# `in_cluster: true`). Grants the portal's ServiceAccount get/list/watch on pods, pod logs,
+# events and workloads, never Secrets or ConfigMaps, and mounts its token in the api and worker.
+# `namespaces` limits it to Roles in those namespaces; empty = one ClusterRole (all namespaces).
+# Other clusters need their own connector with a token (docs/connectors.md#kubernetes).
+agent:
+  kubernetes:
+    enabled: false
+    namespaces: []
+
 serviceAccount:
   create: true
   name: ""

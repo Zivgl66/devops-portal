@@ -266,8 +266,16 @@ export interface TeamRow {
   members: number;
 }
 
+export interface KubernetesInfra {
+  connector: string;
+  namespace: string;
+  deployment: string;
+  label_selector: string;
+}
+
 export interface ServiceAdmin extends Service {
   is_active: boolean;
+  infra: { kubernetes?: KubernetesInfra | null };
 }
 
 export interface CategoryAdmin {
@@ -290,6 +298,7 @@ export interface TicketTypeAdmin {
   default_assignee: UserRef | null;
   jira_project_key: string | null;
   jira_issue_type: string | null;
+  agent_auto_run: boolean;
   form_version: number;
   fields: FieldDef[];
   ticket_count: number;

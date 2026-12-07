@@ -10,6 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.infra import ServiceInfra, parse_infra
 from app.auth.deps import AdminDep, CurrentUser, SessionDep
 from app.forms import FieldDef, FormSchema, parse_fields
 from app.models import FormVersion, ResolutionCategory, Service, Team, Ticket, TicketType, User
@@ -182,12 +183,14 @@ class ServiceAdminOut(BaseModel):
     description: str
     owner_team: TeamRef | None
     is_active: bool
+    infra: ServiceInfra
 
 
 class ServiceIn(BaseModel):
     name: Name
     description: str = Field("", max_length=2_000)
     owner_team_id: uuid.UUID | None = None
+    infra: ServiceInfra = Field(default_factory=ServiceInfra)
 
 
 class ServiceUpdate(BaseModel):
@@ -195,6 +198,7 @@ class ServiceUpdate(BaseModel):
     description: str | None = Field(None, max_length=2_000)
     owner_team_id: uuid.UUID | None = None
     is_active: bool | None = None
+    infra: ServiceInfra | None = None
 
 
 def _service_out(s: Service) -> ServiceAdminOut:
@@ -204,6 +208,7 @@ def _service_out(s: Service) -> ServiceAdminOut:
         description=s.description,
         owner_team=TeamRef.of(s.owner_team),
         is_active=s.is_active,
+        infra=parse_infra(s.infra),
     )
 
 
@@ -218,7 +223,10 @@ async def create_service(body: ServiceIn, _: AdminDep, session: SessionDep) -> S
     if body.owner_team_id:
         await _get(session, Team, body.owner_team_id, "team")
     service = Service(
-        name=body.name, description=body.description, owner_team_id=body.owner_team_id
+        name=body.name,
+        description=body.description,
+        owner_team_id=body.owner_team_id,
+        infra=body.infra.model_dump(exclude_none=True),
     )
     session.add(service)
     await _commit(session, "a service with that name exists")
@@ -234,6 +242,8 @@ async def update_service(
     changes = model_dump_set(body)
     if changes.get("owner_team_id"):
         await _get(session, Team, changes["owner_team_id"], "team")
+    if body.infra is not None:
+        changes["infra"] = body.infra.model_dump(exclude_none=True)
     for key, value in changes.items():
         if value is None and key != "owner_team_id":
             continue
@@ -327,6 +337,7 @@ class TicketTypeAdmin(BaseModel):
     default_assignee: UserRef | None
     jira_project_key: str | None
     jira_issue_type: str | None
+    agent_auto_run: bool
     form_version: int
     fields: list[FieldDef]
     ticket_count: int
@@ -367,6 +378,7 @@ async def _type_admin(
         default_assignee=UserRef.of(t.default_assignee),
         jira_project_key=t.jira_project_key,
         jira_issue_type=t.jira_issue_type,
+        agent_auto_run=t.agent_auto_run,
         form_version=form.version,
         fields=parse_fields(form.fields),
         ticket_count=count or 0,
@@ -407,6 +419,7 @@ class TicketTypeUpdate(BaseModel):
     default_assignee_id: uuid.UUID | None = None
     jira_project_key: str | None = Field(None, max_length=40)
     jira_issue_type: str | None = Field(None, max_length=80)
+    agent_auto_run: bool | None = None
 
 
 NULLABLE = {"default_assignee_id", "jira_project_key", "jira_issue_type"}

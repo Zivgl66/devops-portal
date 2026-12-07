@@ -1,5 +1,5 @@
 """Background jobs: send queued email, watch SLA clocks, sync Jira, auto-close resolved tickets,
-draft and embed knowledge-base summaries.
+draft and embed knowledge-base summaries, and run the diagnosis agent.
 
 Run with `python -m app.worker`. Several workers can run at once: email rows are claimed with
 FOR UPDATE SKIP LOCKED, and the other jobs take a Postgres advisory lock so only one worker runs
@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agent.runner import agent_enabled, claim_next, reap_stale, run_agent
 from app.config import Settings, get_settings
 from app.connectors.runtime import Runtime
 from app.db import make_engine, make_sessionmaker
@@ -287,6 +288,60 @@ async def embed_kb(session: AsyncSession, assistant: Assistant) -> int:
     return done
 
 
+# --- diagnosis agent ------------------------------------------------------------------------------
+
+
+class AgentPool:
+    """Runs queued agent runs as background tasks, at most `settings.agent_concurrency` at once,
+    so a long run never holds up email or SLA checks."""
+
+    def __init__(
+        self, sessions: async_sessionmaker[AsyncSession], settings: Settings, runtime: Runtime
+    ) -> None:
+        self.sessions, self.settings, self.runtime = sessions, settings, runtime
+        self.tasks: set[asyncio.Task[str]] = set()
+
+    async def fill(self) -> int:
+        started = 0
+        while len(self.tasks) < self.settings.agent_concurrency:
+            async with self.sessions() as session:
+                if not await agent_enabled(session):
+                    break
+                run_id = await claim_next(session)
+                if run_id is None:
+                    break
+                assistant = await self.runtime.get_assistant(session)
+            task = asyncio.create_task(run_agent(self.sessions, self.settings, assistant, run_id))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+            log.info("agent run %s started", run_id)
+            started += 1
+        return started
+
+    async def reap(self) -> int:
+        async with self.sessions() as session:
+            return await reap_stale(session, self.settings.agent_max_seconds + 600)
+
+    async def drain(self) -> None:
+        for task in list(self.tasks):
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+
+
+async def agent_loop(pool: AgentPool, stop: asyncio.Event) -> None:
+    passes = 0
+    while not stop.is_set():
+        try:
+            if passes % 150 == 0:
+                await pool.reap()
+            await pool.fill()
+        except Exception:
+            log.exception("agent queue check failed")
+        passes += 1
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), pool.settings.agent_poll_seconds)
+
+
 # --- loop --------------------------------------------------------------------------------------
 
 
@@ -338,12 +393,16 @@ async def main() -> None:
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(NotImplementedError):  # Windows
             loop.add_signal_handler(sig, stop.set)
+    pool = AgentPool(sessions, settings, runtime)
+    agents = asyncio.create_task(agent_loop(pool, stop))
     log.info("worker started (email=%s, jira=%s, every %ss)", settings.email_backend,
              "on" if jira else "off", settings.worker_interval_seconds)  # fmt: skip
     while not stop.is_set():
         await run_once(sessions, settings, mailer, jira, runtime)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), settings.worker_interval_seconds)
+    await agents
+    await pool.drain()
     if jira is not None:
         await jira.aclose()
     await runtime.aclose()

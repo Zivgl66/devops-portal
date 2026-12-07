@@ -69,6 +69,11 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")
     worker_interval_seconds: int = 15
+    # diagnosis agent (PLAN.md §4): runs at once per worker, and how often it checks the queue
+    agent_concurrency: int = 2
+    agent_poll_seconds: float = 2
+    agent_max_tool_calls: int = 15
+    agent_max_seconds: int = 300
 
     # --- Jira Data Center (self-hosted) ---
     jira_base_url: str = ""  # REST API base, e.g. https://jira.example.internal

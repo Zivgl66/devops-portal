@@ -208,13 +208,13 @@ CATALOG: list[Entry] = [
         "kubernetes",
         "Kubernetes",
         "platform",
-        "planned",
+        "built",
         5,
-        "Pods, events, rollouts and container logs per on-prem cluster, with a read-only "
-        "ClusterRole that can't read Secrets.",
-        read_tools=("get_pods", "get_events", "get_rollout", "pod_logs"),
-        config=("clusters (name, API URL)",),
-        secrets=("kubeconfig / service account token",),
+        "Pods, events, rollouts and container logs of one on-prem cluster (one connector per "
+        "cluster), with a read-only ClusterRole that can't read Secrets.",
+        read_tools=("k8s_list_pods", "k8s_pod_events", "k8s_deployment_status", "k8s_pod_logs"),
+        config=("api_url", "in_cluster", "verify_tls", "ca_cert", "namespaces", "log_tail_lines"),
+        secrets=("token",),
     ),
     Entry(
         "aws",

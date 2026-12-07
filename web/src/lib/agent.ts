@@ -1,0 +1,123 @@
+import type { Tone } from "./tickets";
+
+export type RunStatus = "queued" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled";
+
+export interface AgentStep {
+  seq: number;
+  kind: "thought" | "tool_call" | "final" | "error";
+  tool: string | null;
+  input: Record<string, unknown> | null;
+  output: string | null;
+  is_error: boolean;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export interface AgentRun {
+  id: string;
+  ticket: string;
+  status: RunStatus;
+  trigger: "manual" | "auto";
+  requested_by: string | null;
+  model: string | null;
+  result: string | null;
+  error: string | null;
+  tool_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  rating: "up" | "down" | null;
+  shared: boolean;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  steps: AgentStep[];
+}
+
+export interface AgentState {
+  enabled: boolean;
+  llm_configured: boolean;
+  runs: AgentRun[];
+}
+
+export interface AdminAgent {
+  enabled: boolean;
+  runs: AgentRun[];
+}
+
+export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone }> = {
+  queued: { label: "Queued", tone: "sky" },
+  running: { label: "Investigating…", tone: "violet" },
+  cancelling: { label: "Stopping…", tone: "amber" },
+  succeeded: { label: "Done", tone: "emerald" },
+  failed: { label: "Failed", tone: "rose" },
+  cancelled: { label: "Cancelled", tone: "slate" },
+};
+
+export function isActive(status: RunStatus): boolean {
+  return status === "queued" || status === "running" || status === "cancelling";
+}
+
+const TOOL_LABELS: Record<string, string> = {
+  service_info: "Looked up where the service runs",
+  get_ticket: "Read the ticket",
+  similar_tickets: "Searched past fixes",
+  k8s_list_pods: "Listed pods",
+  k8s_pod_events: "Read pod events",
+  k8s_deployment_status: "Checked the deployment",
+  k8s_pod_logs: "Read container logs",
+};
+
+/** One line per tool call: a readable verb plus the arguments that matter. */
+export function describeStep(step: AgentStep): string {
+  if (step.kind !== "tool_call" || !step.tool) return step.kind;
+  const label = TOOL_LABELS[step.tool] ?? step.tool;
+  const input = step.input ?? {};
+  const bits: string[] = [];
+  for (const key of ["namespace", "pod", "deployment", "label_selector", "query"]) {
+    const value = input[key];
+    if (typeof value === "string" && value) bits.push(value);
+  }
+  if (input.previous === true) bits.push("previous run");
+  return bits.length ? `${label}: ${bits.join(" · ")}` : label;
+}
+
+export interface Section {
+  title: string;
+  body: string;
+}
+
+/** Split the agent's markdown answer into its "## " sections (text before the first heading is
+ * kept as an untitled section). */
+export function parseSections(markdown: string): Section[] {
+  const sections: Section[] = [];
+  let current: Section = { title: "", body: "" };
+  for (const line of markdown.split("\n")) {
+    const heading = /^#{1,3}\s+(.+)$/.exec(line.trim());
+    if (heading) {
+      if (current.title || current.body.trim()) sections.push(current);
+      current = { title: heading[1].trim(), body: "" };
+    } else {
+      current.body += `${line}\n`;
+    }
+  }
+  if (current.title || current.body.trim()) sections.push(current);
+  return sections.map((s) => ({ title: s.title, body: s.body.trim() }));
+}
+
+/** A starting text for "share with the requester": summary and fix, without internal evidence. */
+export function shareDraft(markdown: string): string {
+  const sections = parseSections(markdown);
+  const pick = (name: string) =>
+    sections.find((s) => s.title.toLowerCase().startsWith(name))?.body ?? "";
+  const summary = pick("summary");
+  const fix = pick("proposed fix");
+  const parts = [summary && `What we found: ${summary}`, fix && `What we're doing about it:\n${fix}`];
+  return parts.filter(Boolean).join("\n\n") || markdown;
+}
+
+export function duration(run: AgentRun): string {
+  if (!run.started_at) return "";
+  const end = run.finished_at ? Date.parse(run.finished_at) : Date.now();
+  const seconds = Math.max(0, Math.round((end - Date.parse(run.started_at)) / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}

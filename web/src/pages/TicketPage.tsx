@@ -20,6 +20,7 @@ import { Link, useLocation, useParams } from "react-router";
 import { useAuth } from "../auth/AuthContext";
 import { SlaCard } from "../components/Sla";
 import { useApi, useMe } from "../auth/useMe";
+import { DiagnosisCard } from "../components/DiagnosisCard";
 import { KnowledgeCard } from "../components/KnowledgeCard";
 import {
   Avatar,
@@ -168,6 +169,7 @@ function TicketView({
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-6 lg:col-span-2">
           <DetailsCard ticket={ticket} />
+          {p.is_team && <DiagnosisCard ticketKey={ticket.key} />}
           {ticket.resolution && <ResolutionCard ticket={ticket} />}
           {p.is_team && (ticket.status === "resolved" || ticket.status === "closed") && (
             <KnowledgeCard ticketKey={ticket.key} />

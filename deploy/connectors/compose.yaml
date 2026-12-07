@@ -19,3 +19,18 @@ spec:
   secretRef:
     name: llm-gateway
     keys: { api_key: api-key }
+---
+# The diagnosis agent's cluster: scripts/fake_k8s.py (namespace "shop", a crash-looping
+# checkout-api). Map a service to it in Admin > Services to try the agent.
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: kubernetes
+spec:
+  type: kubernetes
+  config:
+    api_url: http://fake-k8s:8080
+    namespaces: [shop]
+  secretRef:
+    name: fake-k8s
+    keys: { token: token }

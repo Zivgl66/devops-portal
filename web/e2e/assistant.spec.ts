@@ -78,10 +78,11 @@ test("admins see connectors and can test them", async ({ page }) => {
   await signInAs(page, "Ada Admin");
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Connectors" }).click();
   const list = page.getByTestId("connectors");
-  await expect(list.getByText("Managed in Git")).toBeVisible();
-  await expect(list.getByText("In use")).toBeVisible();
-  await list.getByRole("button", { name: "Test connection" }).first().click();
+  await expect(list.getByText("Managed in Git")).toHaveCount(2); // the llm and the (fake) cluster
+  await expect(list.getByText("In use").first()).toBeVisible();
+  for (const button of await list.getByRole("button", { name: "Test connection" }).all()) await button.click();
   await expect(page.getByTestId("test-llm")).toContainText("Connection OK", { timeout: 20_000 });
+  await expect(page.getByTestId("test-kubernetes")).toContainText("2 pods readable in shop", { timeout: 20_000 });
   // no Edit/Delete for a Git-managed connector
   await expect(list.getByRole("button", { name: "Edit" })).toHaveCount(0);
   // the whole map is visible, grouped by kind; planned types are disabled cards

@@ -20,6 +20,8 @@ spec:
         checksum/connectors: {{ include (print $.Template.BasePath "/connectors.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "portal.serviceAccountName" . }}
+      # the diagnosis agent's read-only cluster access (templates/agent-rbac.yaml)
+      automountServiceAccountToken: {{ .Values.agent.kubernetes.enabled }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

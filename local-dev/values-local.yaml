@@ -48,6 +48,18 @@ connectors:
     secretRef:
       name: llm-gateway
       keys: { api_key: api-key }
+  # the diagnosis agent reads this cluster with the portal's own ServiceAccount (see `agent`
+  # below); `task demo` runs a crash-looping checkout-api in namespace "shop" for it to find
+  - name: kubernetes
+    type: kubernetes
+    config:
+      in_cluster: true
+      namespaces: [shop]
+
+agent:
+  kubernetes:
+    enabled: true
+    namespaces: [shop] # Roles in these namespaces only, not a ClusterRole
 
 # Created by `task secret` (dev sign-in secret, Jira token, connector encryption key)
 existingSecret: devops-portal

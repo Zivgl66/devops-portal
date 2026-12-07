@@ -93,7 +93,12 @@ export function DashboardPage() {
   const [params, setParams] = useSearchParams();
   const today = new Date();
   const filters = filtersFromParams(params, today);
-  const setFilters = (next: DashboardFilters) => setParams(toParams(next), { replace: true });
+  // Merge into the URL as it is now, not this render's copy (nor react-router's, which is the
+  // same): a second change made before React re-renders must not undo the first.
+  const setFilters = (changes: Partial<DashboardFilters>) => {
+    const latest = filtersFromParams(new URLSearchParams(window.location.search), new Date());
+    setParams(toParams({ ...latest, ...changes }), { replace: true });
+  };
 
   const volume = useSection<Volume>("volume", filters);
   const why = useSection<Why>("why", filters);
@@ -407,7 +412,7 @@ function FilterBar({
   today,
 }: {
   filters: DashboardFilters;
-  onChange: (f: DashboardFilters) => void;
+  onChange: (changes: Partial<DashboardFilters>) => void;
   today: Date;
 }) {
   const api = useApi();
@@ -417,7 +422,7 @@ function FilterBar({
     staleTime: 5 * 60_000,
   }).data;
   const preset = presetOf(filters, today);
-  const set = (changes: Partial<DashboardFilters>) => onChange({ ...filters, ...changes });
+  const set = onChange;
 
   const pick = (
     key: "type" | "team" | "service" | "assignee",
@@ -504,7 +509,7 @@ function FilterBar({
           variant="ghost"
           size="sm"
           onClick={() =>
-            onChange({ ...filters, type: "", team: "", service: "", priority: "", assignee: "" })
+            onChange({ type: "", team: "", service: "", priority: "", assignee: "" })
           }
         >
           <FilterX className="size-3.5" aria-hidden /> Clear filters

@@ -441,7 +441,17 @@ unit tests.
   - AI tiles: deflections, deflection rate, chat questions, helpful rate, knowledge-base size and
     LLM usage. The type filter applies to lookups; the other filters describe tickets and don't.
 
-### Phase 5: Diagnosis agent
+### Phase 5: Diagnosis agent (in progress)
+
+**Slice 1 done (framework + `kubernetes` + run UI):** `agent_runs` / `agent_steps` (every model
+turn and tool call, with timings), the tool-use loop in the worker (background tasks, at most
+`PORTAL_AGENT_CONCURRENCY` at once, 15 tool calls / 300 s budget, then it must answer), service
+infra mappings (`services.infra`, validated), the read-only `kubernetes` connector type and
+chart RBAC (`agent.kubernetes`), redaction + truncation of all tool output, the Diagnosis card on
+the ticket (live steps, result as an internal note, rating, share an edited version with the
+requester, stop), per-type auto-run, the Diagnosis agent page with the admin kill switch.
+Write tools don't exist yet; the loop refuses any tool marked `writes`.
+
 - Service catalog infra mappings, adapters (k8s → Argo CD → Jenkins → Prometheus/Loki → ES →
   CloudWatch/AWS, in that order, each a read-only **connector type**, §2 Connectors, enabled per
   connector instead of a feature flag), agent loop, run UI on the ticket

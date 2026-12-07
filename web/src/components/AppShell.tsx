@@ -69,7 +69,7 @@ const NAV: NavEntry[] = [
     ],
   },
   { to: "/dashboard", label: "Dashboard", icon: ChartColumn, minRole: "contributor" },
-  { to: "/diagnosis", label: "Diagnosis agent", icon: Stethoscope, minRole: "contributor", soon: true },
+  { to: "/diagnosis", label: "Diagnosis agent", icon: Stethoscope, minRole: "contributor" },
   {
     group: "admin",
     label: "Admin",

@@ -18,6 +18,7 @@ import { TicketTypesPage } from "./pages/admin/TicketTypesPage";
 import { HomePage } from "./pages/HomePage";
 import { NewRequestPage } from "./pages/NewRequestPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { DiagnosisPage } from "./pages/DiagnosisPage";
 import { NotFoundPage } from "./pages/PlaceholderPages";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SignInPage } from "./pages/SignInPage";
@@ -78,6 +79,7 @@ function SignedInApp() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="queue" element={only("contributor", <QueuePage />)} />
           <Route path="dashboard" element={only("contributor", <DashboardPage />)} />
+          <Route path="diagnosis" element={only("contributor", <DiagnosisPage />)} />
           <Route path="admin/ticket-types" element={only("admin", <TicketTypesPage />)} />
           <Route path="admin/ticket-types/:id" element={only("admin", <TicketTypeEditorPage />)} />
           <Route path="admin/services" element={only("admin", <ServicesPage />)} />

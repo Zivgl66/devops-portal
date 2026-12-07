@@ -74,6 +74,24 @@ class EmbeddingsConfig(BaseModel):
 AWS_SECRETS = ("aws_access_key_id", "aws_secret_access_key", "aws_session_token")
 
 
+class KubernetesConfig(BaseModel):
+    """One cluster, read-only. One connector per cluster; the name is what services refer to."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    api_url: str = Field("", description="API server URL, e.g. https://k8s-prod.example:6443")
+    in_cluster: bool = Field(
+        False, description="Use the portal pod's own ServiceAccount (the cluster it runs in)"
+    )
+    verify_tls: bool = Field(True, description="Verify the API server's certificate")
+    ca_cert: str = Field("", description="PEM of the cluster CA, if it isn't publicly trusted")
+    namespaces: list[str] = Field(
+        default_factory=list,
+        description="Namespaces the agent may read, besides those mapped on services",
+    )
+    log_tail_lines: int = Field(200, ge=10, le=2000, description="Lines per log read")
+
+
 @dataclass(frozen=True)
 class ConnectorType:
     name: str
@@ -184,6 +202,52 @@ async def _test_embeddings(
     return CheckResult(True, f"embeddings ok ({config.model}, {len(vector)} dimensions)")
 
 
+def kube_client(config: "KubernetesConfig", secrets: dict[str, str], transport: Any = None):
+    import ssl
+
+    from app.agent.kubernetes import KubernetesClient
+
+    if config.in_cluster:
+        return KubernetesClient.in_cluster(
+            log_tail_lines=config.log_tail_lines, transport=transport
+        )
+    verify: Any = config.verify_tls
+    if config.verify_tls and config.ca_cert.strip():
+        verify = ssl.create_default_context(cadata=config.ca_cert)
+    return KubernetesClient(
+        config.api_url,
+        secrets.get("token", ""),
+        verify=verify,
+        log_tail_lines=config.log_tail_lines,
+        transport=transport,
+    )
+
+
+async def _test_kubernetes(
+    base: Settings, config: BaseModel, secrets: dict[str, str]
+) -> CheckResult:
+    from app.agent.kubernetes import KubernetesError
+
+    assert isinstance(config, KubernetesConfig)
+    if not config.in_cluster and not config.api_url:
+        return CheckResult(False, "set api_url, or in_cluster for the cluster the portal runs in")
+    try:
+        client = kube_client(config, secrets)
+    except OSError as exc:
+        return CheckResult(False, f"no in-cluster ServiceAccount here: {exc}")
+    try:
+        version = await client.version()
+        parts = [f"API server {version}"]
+        if config.namespaces:
+            pods = await client.list_pods(config.namespaces[0])
+            parts.append(f"{len(pods)} pods readable in {config.namespaces[0]}")
+        return CheckResult(True, "; ".join(parts))
+    except KubernetesError as exc:
+        return CheckResult(False, str(exc))
+    finally:
+        await client.aclose()
+
+
 REGISTRY: dict[str, ConnectorType] = {
     "llm": ConnectorType(
         name="llm",
@@ -204,5 +268,15 @@ REGISTRY: dict[str, ConnectorType] = {
         secret_fields=("api_key", *AWS_SECRETS),
         writes=False,
         test=_test_embeddings,
+    ),
+    "kubernetes": ConnectorType(
+        name="kubernetes",
+        label="Kubernetes",
+        description="Pods, events, rollouts and container logs of one on-prem cluster, for the "
+        "diagnosis agent. Use a read-only ClusterRole without access to Secrets.",
+        config_model=KubernetesConfig,
+        secret_fields=("token",),
+        writes=False,
+        test=_test_kubernetes,
     ),
 }

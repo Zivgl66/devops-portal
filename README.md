@@ -4,7 +4,7 @@ An internal portal where teams sign in with Microsoft Entra ID and open tickets 
 team: problems, bugs, feature requests and new services. The plan, decisions and phases are in
 [PLAN.md](PLAN.md).
 
-**Status:** Phase 4 (the AI assistant) done. Built so far:
+**Status:** Phase 4 (the AI assistant) done; Phase 5 under way. Built so far:
 - **Phase 0:** Entra sign-in and roles, the app shell, the Helm chart, CI.
 - **Phase 1:** ticket types with an admin form builder, the request form, the workflow,
   assignment, comments and internal notes, attachments, watchers, the timeline, the queue,
@@ -18,7 +18,11 @@ team: problems, bugs, feature requests and new services. The plan, decisions and
   knowledge-base summaries of resolved tickets (pgvector), AI tiles on the dashboard, and
   **connectors**: integrations configured in Git (Helm values) or in Admin → Connectors.
 
-Next is Phase 5: the read-only diagnosis agent (including CVE triage from Nexus IQ).
+- **Phase 5 (in progress):** the diagnosis agent. Slice 1: the agent loop in the worker, the
+  read-only Kubernetes connector, service "where it runs" mappings, the Diagnosis card on tickets
+  (live steps, internal-note result, rating, share with the requester), auto-run per ticket type
+  and an admin kill switch. Next: Argo CD, Jenkins, Prometheus/Loki, Elasticsearch,
+  CloudWatch/AWS, Nexus IQ CVE triage, then approved write actions.
 
 ## Run it locally
 

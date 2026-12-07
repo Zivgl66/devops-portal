@@ -34,7 +34,7 @@ possible). Set per connector, per action and per repo/job; the most specific set
 | Observability | `loki` | planned (Phase 5) | query_logs | – |
 | Observability | `elasticsearch` | planned (Phase 5) | search_logs | – |
 | Observability | `cloudwatch` | planned (Phase 5) | logs_insights, get_metric | – |
-| Platform | `kubernetes` | planned (Phase 5) | get_pods, get_events, get_rollout, pod_logs | – |
+| Platform | `kubernetes` | **built** | k8s_list_pods, k8s_pod_events, k8s_deployment_status, k8s_pod_logs | – |
 | Platform | `aws` | planned (Phase 5) | describe | – |
 | Security | `nexus_iq` | planned (Phase 5) | application, report, remediation | – |
 
@@ -175,11 +175,67 @@ Azure DevOps Services **and** on-prem Azure DevOps Server / TFS. Yours is **Azur
 
 ## Platform
 
-### `kubernetes` (planned, Phase 5)
+### `kubernetes`: one cluster, read-only (built)
 
-- **Read:** `get_pods`, `get_events`, `get_rollout`, `pod_logs` (per on-prem cluster; a
-  read-only ClusterRole **without** `secrets`) · **Config:** `clusters` (name, API URL) ·
-  **Secrets:** a kubeconfig or service account token per cluster
+One connector per cluster; its **name** is what a service's mapping refers to (empty = the
+connector named `kubernetes`, else the first one). The diagnosis agent gets these tools:
+
+| Tool | What it reads |
+|---|---|
+| `k8s_list_pods` | pods in a namespace (optionally a label selector): phase, restarts, state, last exit reason |
+| `k8s_pod_events` | recent events for one pod (scheduling, image pulls, OOM, probes, back-off) |
+| `k8s_deployment_status` | replicas ready/updated/available, images, revision, conditions |
+| `k8s_pod_logs` | the tail of a container log; `previous: true` for the run that crashed |
+
+Only GET requests exist in the adapter. Every result is redacted (tokens, passwords in URLs and
+`key=value`, private keys, JWTs, AWS key IDs) and capped at 6,000 characters before the model or
+the run log sees it. The agent may read only the namespaces in `namespaces` plus the namespace
+each service is mapped to; anything else is refused before a request is made.
+
+| Config | Meaning |
+|---|---|
+| `api_url` | API server URL, e.g. `https://k8s-prod.example:6443` |
+| `in_cluster` | use the portal pod's own ServiceAccount (the cluster the portal runs in) |
+| `verify_tls`, `ca_cert` | TLS checks; paste the cluster CA PEM if it isn't publicly trusted |
+| `namespaces` | extra namespaces the agent may read |
+| `log_tail_lines` | lines per log read (10-2000, default 200) |
+
+**Secret:** `token`, a ServiceAccount token (not a kubeconfig). Give it a read-only role without
+`secrets` and `configmaps`, e.g. per namespace:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: devops-portal-agent-read, namespace: checkout }
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events, services, endpoints]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+```
+
+then `kubectl create token devops-portal-agent --duration=8760h` (or a long-lived token Secret)
+and put the token in the Secret named by `secretRef`.
+
+**The cluster the portal runs in** needs no token: set `in_cluster: true` and, in the chart,
+`agent.kubernetes.enabled: true` (and `agent.kubernetes.namespaces` to limit it to Roles in
+those namespaces). The chart then creates the same read-only rules for the portal's
+ServiceAccount and mounts its token in the api and worker pods (it is not mounted otherwise).
+
+```yaml
+connectors:
+  - name: kubernetes
+    type: kubernetes
+    config: { in_cluster: true, namespaces: [checkout] }
+agent:
+  kubernetes: { enabled: true, namespaces: [checkout] }
+```
+
+Then map each service in **Admin → Services → Where it runs**: cluster, namespace, deployment,
+pod label selector. Locally, compose talks to `api/scripts/fake_k8s.py` and kind reads itself,
+with a crash-looping `checkout-api` in namespace `shop` (`task demo`).
 
 ### `aws`: AWS read-only (planned, Phase 5)
 

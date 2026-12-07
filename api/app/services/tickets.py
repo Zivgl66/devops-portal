@@ -247,6 +247,9 @@ async def create_ticket(
             body=f"Priority {priority} · opened by {user.name}",
             actor_id=user.id,
         )
+    from app.agent.runner import maybe_auto_run  # the agent imports this module
+
+    await maybe_auto_run(session, ticket)
     await session.commit()
     await session.refresh(ticket)
     return ticket

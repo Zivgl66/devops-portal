@@ -181,6 +181,9 @@ def reply_for(body: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
     if "[[refuse]]" in everything and body.get("model") not in NO_REFUSE:
         return [], "refusal"
 
+    if system.startswith("You are the DevOps portal's diagnosis agent"):
+        return _agent(messages, body.get("tools") or [])
+
     tools = body.get("tools") or []
     last_is_tool_result = isinstance(last.get("content"), list) and any(
         b.get("type") == "tool_result" for b in last["content"]
@@ -207,6 +210,85 @@ def reply_for(body: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
         text = "1 2 3 4 5"
     else:
         text = _chat(user)
+    return [{"type": "text", "text": text}], "end_turn"
+
+
+def _tool_results(messages: list[dict[str, Any]]) -> list[str]:
+    out = []
+    for m in messages:
+        if m["role"] == "user" and isinstance(m.get("content"), list):
+            out += [_text(b.get("content")) for b in m["content"] if b.get("type") == "tool_result"]
+    return out
+
+
+def _call(name: str, args: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    block = {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex[:20]}", "name": name}
+    block["input"] = args
+    return [{"type": "text", "text": f"Checking {name}."}, block], "tool_use"
+
+
+def _agent(messages: list[dict[str, Any]], tools: list[dict[str, Any]]):
+    """A scripted diagnosis: pods -> events of the worst pod -> its previous logs -> answer."""
+    names = {t["name"] for t in tools}
+    intro = _text(messages[0]["content"]) if messages else ""
+    ns = re.search(r"namespace=([a-z0-9-]+)", intro)
+    selector = re.search(r"selector=(\S+)", intro)
+    results = _tool_results(messages)
+    pod = ""
+    if results:
+        try:
+            pods = json.loads(results[0])
+            worst = max(pods, key=lambda p: sum(c.get("restarts", 0) for c in p["containers"]))
+            pod = worst.get("name", "")
+        except (ValueError, TypeError):
+            pod = ""
+    plan = [
+        ("k8s_list_pods", {"namespace": ns.group(1) if ns else "default",
+                           **({"label_selector": selector.group(1)} if selector else {})}),
+        ("k8s_pod_events", {"namespace": ns.group(1) if ns else "default", "pod": pod}),
+        ("k8s_pod_logs", {"namespace": ns.group(1) if ns else "default", "pod": pod,
+                          "previous": True}),
+    ]  # fmt: skip
+    if ns and len(results) < len(plan) and plan[len(results)][0] in names:
+        name, args = plan[len(results)]
+        if name == "k8s_list_pods" or pod:
+            return _call(name, args)
+    if not results:
+        text = "\n".join([
+            "## Summary",
+            "I couldn't look at the service: no cluster is mapped or reachable.",
+            "## Evidence",
+            "None.",
+            "## Likely root cause",
+            "Unknown.",
+            "## Confidence",
+            "low: no data.",
+            "## Proposed fix",
+            "1. Map the service to its cluster and namespace in Admin > Services (risk: low).",
+        ])  # fmt: skip
+        return [{"type": "text", "text": text}], "end_turn"
+    reason = re.search(r'"reason": "([A-Za-z]+)"', results[0])
+    exit_reason = re.search(r'"last_exit": \{[^}]*"reason": "([A-Za-z]+)"', results[0])
+    events = results[1] if len(results) > 1 else ""
+    event = re.search(r'"type": "Warning",\s*"reason": "[^"]*",\s*"message": "([^"]+)"', events)
+    event = event or re.search(r'"message": "([^"]+)"', events)
+    log_lines = [ln for ln in (results[2] if len(results) > 2 else "").splitlines() if ln.strip()]
+    log_line = log_lines[-1] if log_lines else "(no log output)"
+    text = "\n".join([
+        "## Summary",
+        f"Pod `{pod}` keeps crashing ({reason.group(1) if reason else 'unknown state'}).",
+        "## Evidence",
+        f"- pod state: {reason.group(1) if reason else '?'}, last exit: "
+        f"{exit_reason.group(1) if exit_reason else '?'}",
+        f"- event: {event.group(1) if event else 'none'}",
+        f"- last log line: `{log_line}`",
+        "## Likely root cause",
+        f"The container exits at startup: `{log_line}`.",
+        "## Confidence",
+        "medium: the log line and the restart loop agree.",
+        "## Proposed fix",
+        "1. Fix the configuration named in the log line and roll out again (risk: low).",
+    ])  # fmt: skip
     return [{"type": "text", "text": text}], "end_turn"
 
 

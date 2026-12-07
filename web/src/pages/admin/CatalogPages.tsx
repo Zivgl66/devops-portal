@@ -60,7 +60,7 @@ export function ServicesPage() {
           </EmptyState>
         </Card>
       ) : (
-        <DataTable head={["Service", "Owner team", "State", ""]}>
+        <DataTable head={["Service", "Owner team", "Runs on", "State", ""]}>
           {list.visible.map((s) => (
             <tr key={s.id}>
               <td>
@@ -68,6 +68,7 @@ export function ServicesPage() {
                 {s.description && <div className="mt-0.5 text-xs text-slate-500">{s.description}</div>}
               </td>
               <td className="text-slate-700">{s.owner_team?.name ?? "—"}</td>
+              <td className="text-xs text-slate-600">{runsOn(s.infra)}</td>
               <td>{s.is_active ? <Badge tone="emerald">Active</Badge> : <Badge>Retired</Badge>}</td>
               <td className="text-right">
                 <Button size="sm" variant="ghost" onClick={() => setEditing(s)}>
@@ -84,6 +85,12 @@ export function ServicesPage() {
   );
 }
 
+function runsOn(infra: ServiceAdmin["infra"]): string {
+  const k = infra.kubernetes;
+  if (!k) return "—";
+  return `k8s ${k.connector ? `${k.connector}/` : ""}${k.namespace}${k.deployment ? ` · ${k.deployment}` : ""}`;
+}
+
 function ServiceDialog({ service, onClose }: { service: ServiceAdmin | null; onClose: () => void }) {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -92,10 +99,25 @@ function ServiceDialog({ service, onClose }: { service: ServiceAdmin | null; onC
   const [description, setDescription] = useState(service?.description ?? "");
   const [owner, setOwner] = useState(service?.owner_team?.id ?? "");
   const [active, setActive] = useState(service?.is_active ?? true);
+  const k8s = service?.infra.kubernetes;
+  const [kube, setKube] = useState({
+    connector: k8s?.connector ?? "",
+    namespace: k8s?.namespace ?? "",
+    deployment: k8s?.deployment ?? "",
+    label_selector: k8s?.label_selector ?? "",
+  });
+  const connectors = useQuery({
+    queryKey: ["admin", "connectors"],
+    queryFn: () => api<{ name: string; type: string }[]>("/api/admin/connectors"),
+  });
+  const clusters = connectors.data?.filter((c) => c.type === "kubernetes") ?? [];
 
   const save = useMutation({
     mutationFn: () => {
-      const body = { name, description, owner_team_id: owner || null };
+      const infra = kube.namespace.trim()
+        ? { kubernetes: { ...kube, namespace: kube.namespace.trim() } }
+        : {};
+      const body = { name, description, owner_team_id: owner || null, infra };
       return service
         ? api(`/api/admin/services/${service.id}`, {
             method: "PATCH",
@@ -147,6 +169,43 @@ function ServiceDialog({ service, onClose }: { service: ServiceAdmin | null; onC
           </Select>
         )}
       </Field>
+      <fieldset className="space-y-3 rounded-lg p-3 ring-1 ring-slate-200">
+        <legend className="px-1 text-sm font-medium text-slate-800">Where it runs (Kubernetes)</legend>
+        <p className="text-xs text-slate-500">
+          The diagnosis agent starts here. Leave the namespace empty if the service doesn't run on a
+          cluster the portal can read.
+        </p>
+        {error?.fields.namespace && <p className="text-xs text-rose-700">{error.fields.namespace}</p>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Cluster" help="A Kubernetes connector">
+            {(a11y) => (
+              <Select {...a11y} value={kube.connector} onChange={(e) => setKube({ ...kube, connector: e.target.value })}>
+                <option value="">Default</option>
+                {clusters.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Namespace">
+            {(a11y) => (
+              <Input {...a11y} value={kube.namespace} placeholder="shop" onChange={(e) => setKube({ ...kube, namespace: e.target.value })} />
+            )}
+          </Field>
+          <Field label="Deployment">
+            {(a11y) => (
+              <Input {...a11y} value={kube.deployment} placeholder="checkout-api" onChange={(e) => setKube({ ...kube, deployment: e.target.value })} />
+            )}
+          </Field>
+          <Field label="Pod label selector">
+            {(a11y) => (
+              <Input {...a11y} value={kube.label_selector} placeholder="app=checkout-api" onChange={(e) => setKube({ ...kube, label_selector: e.target.value })} />
+            )}
+          </Field>
+        </div>
+      </fieldset>
       {service && (
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input

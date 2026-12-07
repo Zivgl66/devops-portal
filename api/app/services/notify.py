@@ -46,6 +46,7 @@ KIND_CATEGORY = {
     "sla_breach": "sla",
     "jira": "status",
     "kb_draft": "assigned",
+    "agent_done": "assigned",
 }
 
 

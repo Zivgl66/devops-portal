@@ -24,6 +24,9 @@ plan. Keep the phase status in README.md current.
   **fake-llm** (:8032, `api/scripts/fake_llm.py`; the `llm` connector in
   `deploy/connectors/compose.yaml` points at it). Email
   lands in Mailpit; `GET http://localhost:8025/api/v1/search?query=...` to check it in tests.
+- **fake-k8s** (:8033, `api/scripts/fake_k8s.py`) is the compose stack's cluster for the diagnosis
+  agent (namespace `shop`, crash-looping `checkout-api`). On kind the agent reads the real cluster
+  (`task demo` runs the same broken app there).
 
 ## Conventions
 
@@ -52,5 +55,9 @@ plan. Keep the phase status in README.md current.
   (it writes the bell row + email outbox + pg_notify). Never send email from the API process.
 - Background jobs live in `app/worker.py`; each takes an advisory lock or `SKIP LOCKED`, so
   several workers are safe. Pass `now` into jobs (tests time-travel that way).
+- Diagnosis agent (`app/agent/`): tools live in `tools.py`, one per connector capability, and
+  every result goes through `redact.clean()`. Tools that change things set `writes=True` and stay
+  unavailable until the approval flow exists. Runs execute in the worker (`AgentPool`); tests
+  call `runner.run_agent` directly with the fake LLM and `fake_k8s` over an ASGI transport.
 - `Ticket.updated_at` means human activity: it's set by `record()`. Use `touch=False` for
   bookkeeping events.

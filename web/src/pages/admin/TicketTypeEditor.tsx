@@ -91,6 +91,7 @@ function Editor({ type }: { type: TicketTypeAdmin | null }) {
   const [active, setActive] = useState(type?.is_active ?? true);
   const [jiraProject, setJiraProject] = useState(type?.jira_project_key ?? "");
   const [jiraIssueType, setJiraIssueType] = useState(type?.jira_issue_type ?? "");
+  const [autoRun, setAutoRun] = useState(type?.agent_auto_run ?? false);
   const me = useMe();
   const [fields, setFields] = useState<FieldDef[]>(type?.fields ?? []);
   const [open, setOpen] = useState<number | null>(null);
@@ -126,6 +127,7 @@ function Editor({ type }: { type: TicketTypeAdmin | null }) {
           default_assignee_id: assignee || null,
           jira_project_key: jiraProject || null,
           jira_issue_type: jiraIssueType || null,
+          agent_auto_run: autoRun,
         }),
       }),
     onSuccess: refresh,
@@ -148,7 +150,8 @@ function Editor({ type }: { type: TicketTypeAdmin | null }) {
       active !== type.is_active ||
       assignee !== (type.default_assignee?.id ?? "") ||
       jiraProject !== (type.jira_project_key ?? "") ||
-      jiraIssueType !== (type.jira_issue_type ?? ""));
+      jiraIssueType !== (type.jira_issue_type ?? "") ||
+      autoRun !== type.agent_auto_run);
   const formDirty = type !== null && !sameForm(fields, type.fields);
   const error = (create.error ?? saveSettings.error ?? publish.error) as ApiError | null;
 
@@ -333,6 +336,21 @@ function Editor({ type }: { type: TicketTypeAdmin | null }) {
                       className="size-4 rounded border-slate-300 text-brand-700"
                     />
                     Offered on the New request page
+                  </label>
+                  <label className="flex items-start gap-2 text-sm text-slate-700 sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={autoRun}
+                      onChange={(e) => setAutoRun(e.target.checked)}
+                      className="mt-0.5 size-4 rounded border-slate-300 text-brand-700"
+                    />
+                    <span>
+                      Run the diagnosis agent on new tickets
+                      <span className="block text-xs text-slate-500">
+                        Only when the ticket's service says where it runs (Admin › Services). Read-only;
+                        the result is an internal note.
+                      </span>
+                    </span>
                   </label>
                   {me.features.jira && (
                     <>

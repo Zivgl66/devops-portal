@@ -11,6 +11,7 @@ from app.connectors.runtime import Runtime
 from app.db import make_engine, make_sessionmaker
 from app.routes import (
     admin,
+    agent,
     assistant,
     auth,
     catalog,
@@ -101,6 +102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         connectors.router,
         memory.router,
         admin.router,
+        agent.router,
     ):
         app.include_router(router)
     return app

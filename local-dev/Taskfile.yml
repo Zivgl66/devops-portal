@@ -34,6 +34,7 @@ tasks:
       - task: images
       - task: deps
       - task: secret
+      - task: demo
       - task: deploy
       - cmd: echo "DevOps Portal is up at {{.URL}} (dev sign-in) · mail {{.MAILPIT_URL}} · Jira {{.FAKE_JIRA_URL}}"
         silent: true
@@ -82,6 +83,11 @@ tasks:
       - "{{.KUBECTL}} rollout status deployment/mailpit --timeout=120s"
       - "{{.KUBECTL}} rollout status deployment/fake-jira --timeout=120s"
       - "{{.KUBECTL}} rollout status deployment/fake-llm --timeout=120s"
+
+  demo:
+    desc: Run the broken demo app the diagnosis agent investigates (namespace shop)
+    cmds:
+      - kubectl --context {{.CONTEXT}} apply -f demo/
 
   secret:
     desc: Create the portal's Secrets (dev sign-in, Jira token, connector key, LLM gateway key)
