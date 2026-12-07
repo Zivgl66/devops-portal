@@ -224,6 +224,34 @@ manipulated prompt still can't change anything. Admins have a kill switch. The t
 marks each tool read/write, so approved write runbooks can be added later behind a human approval
 step (not in this plan).
 
+### CVE triage (Sonatype Nexus IQ)
+
+Jenkins pipelines scan images and packages with Nexus IQ, and a policy failure leaves developers
+with a CVE list and no idea who should fix what. The agent reads the report and sorts every finding
+by who has to act.
+
+**Tools** (read-only, a user token with read access only):
+
+| Tool | Reads |
+|---|---|
+| `nexus_iq_application` | look up the application by its public ID (from the service catalog) |
+| `nexus_iq_report` | the latest scan's policy violations and vulnerability report for that application (or a specific report from the build) |
+| `nexus_iq_remediation` | the component remediation endpoint: the suggested non-violating version for a component |
+| `jenkins_build` (existing) | the Nexus IQ report link and summary from the failed build's console/report |
+
+**Classification per finding:**
+- **Developer fix.** A direct dependency: bump it to the remediation version. A transitive one:
+  bump the parent dependency that pulls it in.
+- **DevOps.** An OS package or a layer that comes from the base image: update or rebuild the base
+  image (the note names the image and tag).
+- **No fix available.** Tell the developer to contact their project's cyber security, with the CVE,
+  severity, affected component and any waiver or mitigation hint from the report.
+
+**Output** is an internal note grouped by owner (developer / DevOps / security) with suggested next
+steps. It never changes anything and never creates waivers. The service catalog gets a **Nexus IQ
+application ID** per service. Optionally a **"Security / CVE" ticket type** with fields for the
+Jenkins build URL and the Nexus IQ application.
+
 ---
 
 ## 5. Phases
@@ -307,6 +335,10 @@ unit tests.
   (live steps, result note, rating, share with requester), per-type auto-run setting.
 - **Done when:** a ticket for a service with a crash-looping pod produces a diagnosis that cites
   the pod events and log lines and proposes a fix, with every tool call visible in the run log.
+- **CVE triage from Nexus IQ** (§4), after the Jenkins adapter and behind its own feature flag.
+  **Done when:** a ticket linked to a failed Jenkins build with a Nexus IQ policy failure produces
+  a note that sorts each CVE into developer / DevOps / security, with the fix version or the
+  base-image action.
 
 ### Phase 6: Production hardening
 - Helm prod values, Argo CD Application, secrets (ExternalSecrets / your secret store), Postgres
@@ -329,6 +361,7 @@ write-capable runbooks with approval, client-side "similar tickets" before submi
 | Phase 2 | **SES**: region, verified sender (domain or address), IAM credentials. Out of the SES sandbox for production |
 | Phase 2 | **Jira**: Cloud or Data Center, URL, service-account token, project keys |
 | Phase 5 | Read-only access per system: kubeconfig/SA per cluster, Argo CD token, Jenkins token, Prometheus/Loki/ES endpoints + creds, AWS read-only role, and network reach from the portal's namespace to all of them |
+| Phase 5 | **Nexus IQ**: server URL and version, a read-only user token, how Nexus IQ application IDs map to services, a redacted sample report, who owns the base images, and the cyber security contact per project |
 
 ---
 
@@ -348,6 +381,8 @@ write-capable runbooks with approval, client-side "similar tickets" before submi
    worth confirming with security.)
 10. **History import**: is there an existing ticket history (Jira, email, a sheet) to seed the
     assistant's knowledge?
+11. **CVE triage, base image vs app layer**: where does that split come from? Nexus IQ's
+    container scan data, or image layer / Dockerfile information (e.g. the `FROM` line)?
 
 ## 8. Main risks
 
