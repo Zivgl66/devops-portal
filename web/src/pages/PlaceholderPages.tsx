@@ -1,20 +1,7 @@
-import { ChartColumn, SearchX } from "lucide-react";
+import { SearchX } from "lucide-react";
 import { Link } from "react-router";
 
-import { Card, EmptyState, PageHeader } from "../components/ui";
-
-export function DashboardPage() {
-  return (
-    <>
-      <PageHeader title="Dashboard" subtitle="Ticket volume, SLA and workload across the team." />
-      <Card>
-        <EmptyState icon={ChartColumn} title="Coming in Phase 3">
-          Metrics appear here once the dashboard is built.
-        </EmptyState>
-      </Card>
-    </>
-  );
-}
+import { Card, EmptyState } from "../components/ui";
 
 export function NotFoundPage() {
   return (
