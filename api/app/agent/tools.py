@@ -1,93 +1,24 @@
-"""The agent's tools. Each declares whether it writes; everything in this slice only reads.
+"""The agent's tools: portal data, Kubernetes, and every adapter in app/agent/adapters/.
 
-Tool output always goes through redact.clean() before the model or the run log sees it. Tools
-for a connector type exist only when an enabled connector of that type is configured.
+Each tool declares whether it writes. Tool output always goes through redact.clean() before the
+model or the run log sees it. Tools for a connector type exist only when an enabled connector of
+that type is configured; write tools only exist as proposals (app/agent/actions.py).
 """
 
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.infra import ServiceInfra
-from app.agent.kubernetes import KubernetesClient, KubernetesError, as_text
-from app.models import Comment, Service, Ticket
-from app.services.assistant import Assistant
+from app.agent.adapters import ADAPTER_TOOLS
+from app.agent.core import Cluster, Tool, ToolContext, ToolError, as_text
+from app.agent.core import schema as _schema
+from app.agent.kubernetes import KubernetesError
+from app.models import Comment
 from app.services.tickets import ticket_key
 
-
-class ToolError(Exception):
-    """A tool refused or failed; the message goes back to the model as an error result."""
-
-
-@dataclass
-class Cluster:
-    name: str
-    client: KubernetesClient
-    namespaces: set[str]  # what the agent may read in this cluster
-
-
-@dataclass
-class ToolContext:
-    session: AsyncSession
-    ticket: Ticket
-    service: Service | None
-    infra: ServiceInfra
-    prefix: str
-    assistant: Assistant | None = None
-    clusters: dict[str, Cluster] = field(default_factory=dict)
-
-    def cluster(self, name: str | None) -> Cluster:
-        if not self.clusters:
-            raise ToolError("no Kubernetes connector is configured")
-        if name:
-            if name not in self.clusters:
-                raise ToolError(f"unknown cluster {name!r}; known: {', '.join(self.clusters)}")
-            return self.clusters[name]
-        mapped = self.infra.kubernetes.connector if self.infra.kubernetes else ""
-        if mapped and mapped in self.clusters:
-            return self.clusters[mapped]
-        if "kubernetes" in self.clusters:
-            return self.clusters["kubernetes"]
-        return next(iter(self.clusters.values()))
-
-    def namespace(self, cluster: Cluster, namespace: str) -> str:
-        if namespace not in cluster.namespaces:
-            allowed = ", ".join(sorted(cluster.namespaces)) or "none"
-            raise ToolError(f"namespace {namespace!r} is not readable here (allowed: {allowed})")
-        return namespace
-
-
-Runner = Callable[[ToolContext, dict[str, Any]], Awaitable[str]]
-
-
-@dataclass(frozen=True)
-class Tool:
-    name: str
-    description: str
-    input_schema: dict[str, Any]
-    run: Runner
-    connector_type: str | None = None  # None = portal data, always available
-    writes: bool = False
-
-    def definition(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "description": self.description,
-            "input_schema": self.input_schema,
-        }
-
-
-def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
-    return {
-        "type": "object",
-        "properties": props,
-        "required": required,
-        "additionalProperties": False,
-    }
+__all__ = ["BY_NAME", "TOOLS", "Cluster", "Tool", "ToolContext", "ToolError", "available"]
 
 
 CLUSTER = {"type": "string", "description": "Kubernetes connector name; omit for the service's"}
@@ -201,16 +132,19 @@ TOOLS: list[Tool] = [
                   "cluster": CLUSTER}, ["namespace", "pod"]),
          _pod_logs, connector_type="kubernetes"),
 ]  # fmt: skip
+TOOLS += ADAPTER_TOOLS
 
 BY_NAME = {t.name: t for t in TOOLS}
 
 
-def available(connector_types: set[str]) -> list[Tool]:
-    """Read-only tools whose connector is configured (writes come with a later slice)."""
+def available(connector_types: set[str], *, writes: bool = False) -> list[Tool]:
+    """Tools whose connector is configured; write tools only when `writes` (the agent's
+    write actions are switched on and the connector has an allowlist)."""
     return [
         t
         for t in TOOLS
-        if not t.writes and (t.connector_type is None or t.connector_type in connector_types)
+        if (writes or not t.writes)
+        and (t.connector_type is None or t.connector_type in connector_types)
     ]
 
 

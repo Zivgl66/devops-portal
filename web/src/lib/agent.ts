@@ -65,6 +65,18 @@ const TOOL_LABELS: Record<string, string> = {
   k8s_pod_events: "Read pod events",
   k8s_deployment_status: "Checked the deployment",
   k8s_pod_logs: "Read container logs",
+  argocd_app_status: "Checked the Argo CD app",
+  jenkins_build: "Checked the Jenkins build",
+  jenkins_console_tail: "Read the Jenkins console",
+  prometheus_query: "Queried Prometheus",
+  prometheus_query_range: "Queried a Prometheus range",
+  prometheus_alerts: "Checked firing alerts",
+  loki_query: "Searched Loki logs",
+  es_search: "Searched Elasticsearch",
+  cloudwatch_logs_insights: "Queried CloudWatch Logs",
+  cloudwatch_metric: "Read a CloudWatch metric",
+  aws_describe: "Described AWS resources",
+  nexus_iq_report: "Read the Nexus IQ report",
 };
 
 /** One line per tool call: a readable verb plus the arguments that matter. */
@@ -73,7 +85,7 @@ export function describeStep(step: AgentStep): string {
   const label = TOOL_LABELS[step.tool] ?? step.tool;
   const input = step.input ?? {};
   const bits: string[] = [];
-  for (const key of ["namespace", "pod", "deployment", "label_selector", "query"]) {
+  for (const key of ["namespace", "pod", "deployment", "label_selector", "app", "job", "build", "query", "index"]) {
     const value = input[key];
     if (typeof value === "string" && value) bits.push(value);
   }

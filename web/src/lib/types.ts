@@ -275,7 +275,7 @@ export interface KubernetesInfra {
 
 export interface ServiceAdmin extends Service {
   is_active: boolean;
-  infra: { kubernetes?: KubernetesInfra | null };
+  infra: Record<string, Record<string, string | string[]> | null | undefined>;
 }
 
 export interface CategoryAdmin {

@@ -3,15 +3,19 @@ import { expect, test } from "@playwright/test";
 import { apiAs } from "./api";
 import { signInAs, signOut } from "./helpers";
 
-// Runs against the compose stack: the llm connector points at scripts/fake_llm.py and the
-// kubernetes connector at scripts/fake_k8s.py (namespace "shop", checkout-api crash-looping).
+// Runs against the compose stack (and kind): the llm connector points at scripts/fake_llm.py, the
+// kubernetes connector at a cluster with namespace "shop" (checkout-api crash-looping) and argocd at
+// scripts/fake_ops.py.
 test("the diagnosis agent investigates a ticket and its result can be shared", async ({ page, request }) => {
   const tag = Date.now().toString(36);
   const ada = await apiAs(request, "admin");
   await ada.put("/api/admin/agent", { enabled: true });
   const service = await ada.post("/api/admin/services", {
     name: `checkout-api ${tag}`,
-    infra: { kubernetes: { namespace: "shop", deployment: "checkout-api", label_selector: "app=checkout-api" } },
+    infra: {
+      kubernetes: { namespace: "shop", deployment: "checkout-api", label_selector: "app=checkout-api" },
+      argocd: { app: "checkout-api" },
+    },
   });
   const uma = await apiAs(request, "user");
   const ticket = await uma.post("/api/tickets", {
@@ -33,6 +37,8 @@ test("the diagnosis agent investigates a ticket and its result can be shared", a
   await expect(steps.getByText("Listed pods: shop · app=checkout-api")).toBeVisible({ timeout: 30_000 });
   await expect(card.getByText("Done")).toBeVisible({ timeout: 30_000 });
   await expect(steps.getByText(/Read container logs: shop · checkout-api-.* · previous run/)).toBeVisible();
+  await expect(steps.getByText("Checked the Argo CD app")).toBeVisible();
+  await expect(card.getByTestId("agent-result")).toContainText("Degraded");
   const result = card.getByTestId("agent-result");
   await expect(result.getByText("Likely root cause")).toBeVisible();
   await expect(result).toContainText("PAYMENTS_API_URL");

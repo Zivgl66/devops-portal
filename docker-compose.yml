@@ -5,6 +5,7 @@
 #   fake-jira  http://localhost:8031   (a stand-in for Jira Data Center)
 #   fake-llm   http://localhost:8032   (a stand-in for the LiteLLM proxy; see deploy/connectors)
 #   fake-k8s   http://localhost:8033   (a read-only Kubernetes API with a crash-looping pod)
+#   fake-ops   http://localhost:8034   (Argo CD, Jenkins, Prometheus... stand-ins for the agent)
 #   db         localhost:5433          (postgres / pgvector, user+password "portal")
 # All ports bind to 127.0.0.1 only. Any PORTAL_* value can be overridden in .env.
 name: devops-portal
@@ -32,6 +33,7 @@ x-portal: &portal
     PORTAL_CONNECTORS_PATH: /etc/portal/connectors
     PORTAL_SECRET_LLM_GATEWAY_API_KEY: ${PORTAL_LLM_API_KEY:-REDACTED}
     PORTAL_SECRET_FAKE_K8S_TOKEN: REDACTED
+    PORTAL_SECRET_FAKE_OPS_TOKEN: REDACTED
     # local-only key for connector secrets saved in the admin UI
     PORTAL_CONNECTORS_ENCRYPTION_KEY: ${PORTAL_CONNECTORS_ENCRYPTION_KEY:-REDACTED}
   volumes:
@@ -105,6 +107,15 @@ services:
     command: ["uvicorn", "scripts.fake_k8s:app", "--host", "0.0.0.0", "--port", "8080"]
     ports:
       - "127.0.0.1:8033:8080"
+    depends_on:
+      api:
+        condition: service_started
+
+  fake-ops:
+    image: devops-portal-api:latest
+    command: ["uvicorn", "scripts.fake_ops:app", "--host", "0.0.0.0", "--port", "8080"]
+    ports:
+      - "127.0.0.1:8034:8080"
     depends_on:
       api:
         condition: service_started

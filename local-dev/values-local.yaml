@@ -55,6 +55,14 @@ connectors:
     config:
       in_cluster: true
       namespaces: [shop]
+  # Argo CD and friends for the agent: the in-cluster stand-ins (manifests/fake-ops.yaml)
+  - name: argocd
+    type: argocd
+    config:
+      base_url: http://fake-ops:8080/argocd
+    secretRef:
+      name: fake-ops
+      keys: { token: token }
 
 agent:
   kubernetes:

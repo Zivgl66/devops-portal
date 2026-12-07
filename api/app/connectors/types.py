@@ -280,3 +280,7 @@ REGISTRY: dict[str, ConnectorType] = {
         test=_test_kubernetes,
     ),
 }
+
+
+# the agent adapters register their connector types here (app/agent/adapters/__init__.py)
+import app.agent.adapters  # noqa: E402, F401

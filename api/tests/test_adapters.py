@@ -1,0 +1,119 @@
+"""The agent's adapters against scripts/fake_ops.py: end to end through the run loop with
+the fake LLM, plus each type's connection test."""
+
+import httpx
+import pytest
+
+from app.agent import runner
+from app.connectors.types import REGISTRY
+from scripts import fake_ops
+from tests.conftest import make_settings
+from tests.test_agent import add_cluster, kube, start, state  # noqa: F401
+
+OPS = "http://fake-ops"
+
+
+def ops() -> httpx.ASGITransport:
+    return httpx.ASGITransport(app=fake_ops.app)
+
+
+TRANSPORTS = {
+    k: ops()
+    for k in ("argocd", "jenkins", "prometheus", "loki", "elasticsearch", "nexus_iq",
+              "bitbucket", "azure_devops")
+}  # fmt: skip
+
+
+async def add_connector(actors, kind: str, config: dict, secrets: dict, name: str = "") -> None:
+    resp = await actors.call("admin", "POST", "/api/admin/connectors", json={
+        "name": name or kind, "type": kind, "config": config, "secrets": secrets,
+    })  # fmt: skip
+    assert resp.status_code == 201, resp.text
+
+
+async def mapped_ticket(actors, infra: dict, title: str = "Checkout is down") -> str:
+    resp = await actors.call("admin", "POST", "/api/admin/services",
+                             json={"name": f"svc {title}", "infra": infra})  # fmt: skip
+    assert resp.status_code == 201, resp.text
+    resp = await actors.call("user", "POST", "/api/tickets", json={
+        "type": "problem", "title": title, "service_id": resp.json()["id"],
+        "fields": {"environment": "staging", "impact": "degraded"},
+    })  # fmt: skip
+    assert resp.status_code == 201, resp.text
+    return resp.json()["key"]
+
+
+async def run(app, db, actors, key: str) -> dict:
+    await start(actors, key)
+    async with db() as s:
+        run_id = await runner.claim_next(s)
+        assistant = await app.state.runtime.get_assistant(s)
+    await runner.run_agent(db, app.state.settings, assistant, run_id, kube_transport=kube(),
+                           transports=TRANSPORTS)  # fmt: skip
+    return (await state(actors, key))["runs"][0]
+
+
+def step(run: dict, tool: str) -> dict:
+    return next(s for s in run["steps"] if s["tool"] == tool)
+
+
+async def check(kind: str, config: dict, secrets: dict) -> tuple[bool, str]:
+    """A connector type's test(), with the fake systems as transport."""
+    kt = REGISTRY[kind]
+    from app.agent.core import BUILDERS
+
+    real = BUILDERS[kind]
+    BUILDERS[kind] = lambda c, s, t=None: real(c, s, ops())
+    try:
+        result = await kt.test(make_settings(), kt.config_model.model_validate(config), secrets)
+    finally:
+        BUILDERS[kind] = real
+    return result.ok, result.message
+
+
+# --- Argo CD ------------------------------------------------------------------------------------
+
+
+async def test_argocd_app_status(env, db):
+    actors, app = env
+    await add_connector(actors, "argocd", {"base_url": f"{OPS}/argocd"}, {"token": "t0k"})
+    key = await mapped_ticket(actors, {"argocd": {"app": "checkout-api"}})
+    result = await run(app, db, actors, key)
+    s = step(result, "argocd_app_status")
+    assert not s["is_error"]
+    assert '"health": "Degraded"' in s["output"] and "progress deadline" in s["output"]
+    assert "argocd: health Degraded" in result["result"]
+
+
+async def test_argocd_with_kubernetes(env, db):
+    """Several mapped systems: the agent looks at each and still goes deep on the cluster."""
+    actors, app = env
+    await add_cluster(actors)
+    await add_connector(actors, "argocd", {"base_url": f"{OPS}/argocd"}, {"token": "t0k"})
+    key = await mapped_ticket(actors, {
+        "argocd": {"app": "checkout-api"},
+        "kubernetes": {"namespace": "shop", "label_selector": "app=checkout-api"},
+    })  # fmt: skip
+    result = await run(app, db, actors, key)
+    assert step(result, "k8s_list_pods")["input"]["label_selector"] == "app=checkout-api"
+    assert step(result, "k8s_pod_logs")["input"]["previous"] is True
+    assert "argocd: health Degraded" in result["result"]
+    assert "PAYMENTS_API_URL" in result["result"]
+
+
+async def test_argocd_allowlist_and_errors(env, db):
+    actors, app = env
+    await add_connector(actors, "argocd", {"base_url": f"{OPS}/argocd", "apps": ["billing-*"]},
+                        {"token": "t0k"})  # fmt: skip
+    key = await mapped_ticket(actors, {"argocd": {"app": "checkout-api"}})
+    s = step(await run(app, db, actors, key), "argocd_app_status")
+    assert s["is_error"] and "allowlist" in s["output"]
+
+
+@pytest.mark.parametrize(
+    ("token", "ok", "text"),
+    [("t0k", True, "1 applications"), ("forbidden", False, "not allowed (403)")],
+)
+async def test_argocd_connection_test(token, ok, text):
+    result = await check("argocd", {"base_url": f"{OPS}/argocd"}, {"token": token})
+    assert result[0] is ok and text in result[1]

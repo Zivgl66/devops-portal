@@ -83,6 +83,7 @@ tasks:
       - "{{.KUBECTL}} rollout status deployment/mailpit --timeout=120s"
       - "{{.KUBECTL}} rollout status deployment/fake-jira --timeout=120s"
       - "{{.KUBECTL}} rollout status deployment/fake-llm --timeout=120s"
+      - "{{.KUBECTL}} rollout status deployment/fake-ops --timeout=120s"
 
   demo:
     desc: Run the broken demo app the diagnosis agent investigates (namespace shop)
@@ -90,7 +91,7 @@ tasks:
       - kubectl --context {{.CONTEXT}} apply -f demo/
 
   secret:
-    desc: Create the portal's Secrets (dev sign-in, Jira token, connector key, LLM gateway key)
+    desc: Create the portal's Secrets (dev sign-in, Jira token, connector key, LLM gateway key, fake-ops token)
     cmds:
       - task: namespace
       - >-
@@ -102,6 +103,10 @@ tasks:
       - >-
         {{.KUBECTL}} create secret generic llm-gateway
         --from-literal=api-key=REDACTED
+        --dry-run=client -o yaml | {{.KUBECTL}} apply -f -
+      - >-
+        {{.KUBECTL}} create secret generic fake-ops
+        --from-literal=token=REDACTED
         --dry-run=client -o yaml | {{.KUBECTL}} apply -f -
 
   deploy:
@@ -116,7 +121,7 @@ tasks:
     cmds:
       - task: images
       - task: deploy
-      - "{{.KUBECTL}} rollout restart deployment/{{.RELEASE}}-api deployment/{{.RELEASE}}-worker deployment/{{.RELEASE}}-web deployment/fake-jira deployment/fake-llm"
+      - "{{.KUBECTL}} rollout restart deployment/{{.RELEASE}}-api deployment/{{.RELEASE}}-worker deployment/{{.RELEASE}}-web deployment/fake-jira deployment/fake-llm deployment/fake-ops"
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-api --timeout=180s"
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-worker --timeout=180s"
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-web --timeout=180s"

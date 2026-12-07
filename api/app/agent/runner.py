@@ -166,6 +166,7 @@ def _intro(ctx: ToolContext) -> str:
             + (f" deployment={k.deployment}" if k.deployment else "")
             + (f" selector={k.label_selector}" if k.label_selector else "")
         )
+    where += [line for line in ctx.infra.describe() if not line.startswith("kubernetes:")]
     lines = [
         f"Ticket {key_of_prefix(ctx.prefix, t.number)}: {t.title}",
         f"Type: {t.ticket_type.name} · Priority: {t.priority}",
@@ -179,6 +180,15 @@ def _intro(ctx: ToolContext) -> str:
 
 def key_of_prefix(prefix: str, number: int) -> str:
     return f"{prefix}-{number}"
+
+
+async def _connectors(session: AsyncSession, settings: Settings) -> dict[str, list[Any]]:
+    """Enabled, loadable connectors by type (the agent's systems)."""
+    by_type: dict[str, list[Any]] = {}
+    for c in await store.load_all(session, settings):
+        if c.enabled and c.error is None and c.type not in ("llm", "embeddings"):
+            by_type.setdefault(c.type, []).append(c)
+    return by_type
 
 
 async def _clusters(
@@ -227,6 +237,7 @@ async def run_agent(
     *,
     limits: Limits | None = None,
     kube_transport: Any = None,
+    transports: dict[str, Any] | None = None,
 ) -> str:
     """Run one claimed run to the end; returns its final status."""
     limits = limits or Limits(settings.agent_max_tool_calls, settings.agent_max_seconds)
@@ -237,9 +248,13 @@ async def run_agent(
         service = await session.get(Service, ticket.service_id) if ticket.service_id else None
         infra = parse_infra(service.infra if service else None)
         clusters = await _clusters(session, settings, infra, kube_transport)
+        connectors = await _connectors(session, settings)
         ctx = ToolContext(session, ticket, service, infra, settings.ticket_prefix, assistant,
-                          clusters)  # fmt: skip
-        tools = available({"kubernetes"} if clusters else set())
+                          clusters, connectors, transports or {}, run_id)  # fmt: skip
+        kinds = {k for k in connectors if k != "kubernetes"} | (
+            {"kubernetes"} if clusters else set()
+        )
+        tools = available(kinds)
         definitions = [t.definition() for t in tools]
         messages: list[dict[str, Any]] = [{"role": "user", "content": _intro(ctx)}]
         model = assistant.settings.llm_model  # the llm connector's model, if it sets one
@@ -317,8 +332,7 @@ async def run_agent(
             log.exception("agent run %s crashed", run_id)
             error = f"internal error: {type(exc).__name__}"
         finally:
-            for c in clusters.values():
-                await c.client.aclose()
+            await ctx.aclose()
 
         await session.refresh(run)
         run.status, run.result, run.error = outcome, result, error

@@ -15,6 +15,7 @@ import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
+from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
@@ -170,3 +171,17 @@ class Actors:
 @pytest.fixture
 async def actors(client: AsyncClient) -> Actors:
     return await Actors(client).ready("admin", "contributor", "user", "user2")
+
+
+AGENT_KEY = Fernet.generate_key().decode()
+
+
+@pytest.fixture
+async def env(app_factory, tmp_path):
+    """(actors, app): an app with a kubernetes connector to the fake API server."""
+    folder = tmp_path / "connectors"
+    folder.mkdir()
+    app = app_factory(connectors_encryption_key=AGENT_KEY, connectors_path=str(folder))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        actors = await Actors(c).ready("admin", "contributor", "user")
+        yield actors, app

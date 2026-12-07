@@ -213,11 +213,18 @@ def reply_for(body: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
     return [{"type": "text", "text": text}], "end_turn"
 
 
-def _tool_results(messages: list[dict[str, Any]]) -> list[str]:
-    out = []
+def _tool_results(messages: list[dict[str, Any]]) -> dict[str, str]:
+    """What each tool returned so far, by tool name (the last call wins)."""
+    names: dict[str, str] = {}
+    out: dict[str, str] = {}
     for m in messages:
-        if m["role"] == "user" and isinstance(m.get("content"), list):
-            out += [_text(b.get("content")) for b in m["content"] if b.get("type") == "tool_result"]
+        if not isinstance(m.get("content"), list):
+            continue
+        for b in m["content"]:
+            if b.get("type") == "tool_use":
+                names[b["id"]] = b["name"]
+            elif b.get("type") == "tool_result":
+                out[names.get(b.get("tool_use_id"), "?")] = _text(b.get("content"))
     return out
 
 
@@ -227,33 +234,108 @@ def _call(name: str, args: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
     return [{"type": "text", "text": f"Checking {name}."}, block], "tool_use"
 
 
+def _field(text: str, key: str) -> str | None:
+    m = re.search(rf'"{key}": "([^"]+)"', text)
+    return m.group(1) if m else None
+
+
+def _worst_pod(pods_json: str) -> str:
+    try:
+        pods = json.loads(pods_json)
+        worst = max(pods, key=lambda p: sum(c.get("restarts", 0) for c in p["containers"]))
+        return worst.get("name", "")
+    except (ValueError, TypeError, KeyError):
+        return ""
+
+
+def _plan(intro: str, done: dict[str, str]) -> list[tuple[str, dict[str, Any]]]:
+    """The scripted investigation: one look per mapped system, Kubernetes in depth."""
+
+    def mapped(kind: str) -> bool:
+        return re.search(rf"(^|; |Where it runs: ){kind}:", intro, re.M) is not None
+
+    ns = re.search(r"namespace=([a-z0-9-]+)", intro)
+    selector = re.search(r"selector=([^\s;]+)", intro)
+    cve = re.search(r"cve|nexus|vulnerab", intro, re.I) is not None
+    plan: list[tuple[str, dict[str, Any]]] = []
+    if mapped("argocd"):
+        plan.append(("argocd_app_status", {}))
+    if mapped("jenkins"):
+        plan.append(("jenkins_build", {}))
+        if cve:
+            plan.append(("jenkins_console_tail", {"lines": 80}))
+    if ns:
+        namespace = ns.group(1)
+        pod = _worst_pod(done.get("k8s_list_pods", ""))
+        plan.append(("k8s_list_pods", {"namespace": namespace,
+                                       **({"label_selector": selector.group(1)}
+                                          if selector else {})}))  # fmt: skip
+        if pod:
+            plan.append(("k8s_pod_events", {"namespace": namespace, "pod": pod}))
+            plan.append(("k8s_pod_logs", {"namespace": namespace, "pod": pod, "previous": True}))
+    if mapped("prometheus"):
+        plan.append(("prometheus_alerts", {}))
+    if mapped("loki"):
+        plan.append(("loki_query", {"query": '|= "ERROR"', "minutes": 60}))
+    if mapped("elasticsearch"):
+        plan.append(("es_search", {"query": "level:ERROR", "minutes": 60}))
+    if mapped("cloudwatch"):
+        plan.append(("cloudwatch_logs_insights", {
+            "query": "fields @timestamp, @message | filter @message like /ERROR/ | limit 20",
+            "minutes": 60}))  # fmt: skip
+    if mapped("nexus_iq") and cve:
+        plan.append(("nexus_iq_report", {}))
+    return plan
+
+
+def _evidence(done: dict[str, str]) -> list[str]:
+    lines = []
+    if "argocd_app_status" in done:
+        a = done["argocd_app_status"]
+        lines.append(f"- argocd: health {_field(a, 'health')}, sync {_field(a, 'sync')}, last "
+                     f"deploy {_field(a, 'finished') or '?'}")  # fmt: skip
+    if "jenkins_build" in done:
+        b = done["jenkins_build"]
+        lines.append(f"- jenkins: build {_field(b, 'url') or '?'} result {_field(b, 'result')}")
+    pods = done.get("k8s_list_pods", "")
+    if pods:
+        reason = re.search(r'"reason": "([A-Za-z]+)"', pods)
+        exit_reason = re.search(r'"last_exit": \{[^}]*"reason": "([A-Za-z]+)"', pods)
+        lines.append(f"- pod state: {reason.group(1) if reason else '?'}, last exit: "
+                     f"{exit_reason.group(1) if exit_reason else '?'}")  # fmt: skip
+    events = done.get("k8s_pod_events", "")
+    if events:
+        event = re.search(r'"type": "Warning",\s*"reason": "[^"]*",\s*"message": "([^"]+)"', events)
+        event = event or re.search(r'"message": "([^"]+)"', events)
+        lines.append(f"- event: {event.group(1) if event else 'none'}")
+    logs = [ln for ln in done.get("k8s_pod_logs", "").splitlines() if ln.strip()]
+    if logs:
+        lines.append(f"- last log line: `{logs[-1]}`")
+    for tool, label in (
+        ("prometheus_alerts", "alert"),
+        ("loki_query", "loki"),
+        ("es_search", "elasticsearch"),
+        ("cloudwatch_logs_insights", "cloudwatch"),
+    ):
+        if tool in done:
+            hit = re.search(r"(ERROR[^\"\\n]{0,120}|\"alertname\": \"[^\"]+\")", done[tool])
+            lines.append(f"- {label}: {hit.group(1) if hit else done[tool][:120]}")
+    if "nexus_iq_report" in done:
+        n = done["nexus_iq_report"]
+        for cve_id, owner in re.findall(r'"cve": "([^"]+)".*?"owner": "([a-z]+)"', n, re.S)[:5]:
+            lines.append(f"- {cve_id}: {owner}")
+    return lines
+
+
 def _agent(messages: list[dict[str, Any]], tools: list[dict[str, Any]]):
-    """A scripted diagnosis: pods -> events of the worst pod -> its previous logs -> answer."""
+    """A scripted diagnosis that follows the service's mappings, then answers."""
     names = {t["name"] for t in tools}
     intro = _text(messages[0]["content"]) if messages else ""
-    ns = re.search(r"namespace=([a-z0-9-]+)", intro)
-    selector = re.search(r"selector=(\S+)", intro)
-    results = _tool_results(messages)
-    pod = ""
-    if results:
-        try:
-            pods = json.loads(results[0])
-            worst = max(pods, key=lambda p: sum(c.get("restarts", 0) for c in p["containers"]))
-            pod = worst.get("name", "")
-        except (ValueError, TypeError):
-            pod = ""
-    plan = [
-        ("k8s_list_pods", {"namespace": ns.group(1) if ns else "default",
-                           **({"label_selector": selector.group(1)} if selector else {})}),
-        ("k8s_pod_events", {"namespace": ns.group(1) if ns else "default", "pod": pod}),
-        ("k8s_pod_logs", {"namespace": ns.group(1) if ns else "default", "pod": pod,
-                          "previous": True}),
-    ]  # fmt: skip
-    if ns and len(results) < len(plan) and plan[len(results)][0] in names:
-        name, args = plan[len(results)]
-        if name == "k8s_list_pods" or pod:
+    done = _tool_results(messages)
+    for name, args in _plan(intro, done):
+        if name in names and name not in done:
             return _call(name, args)
-    if not results:
+    if not done:
         text = "\n".join([
             "## Summary",
             "I couldn't look at the service: no cluster is mapped or reachable.",
@@ -267,25 +349,23 @@ def _agent(messages: list[dict[str, Any]], tools: list[dict[str, Any]]):
             "1. Map the service to its cluster and namespace in Admin > Services (risk: low).",
         ])  # fmt: skip
         return [{"type": "text", "text": text}], "end_turn"
-    reason = re.search(r'"reason": "([A-Za-z]+)"', results[0])
-    exit_reason = re.search(r'"last_exit": \{[^}]*"reason": "([A-Za-z]+)"', results[0])
-    events = results[1] if len(results) > 1 else ""
-    event = re.search(r'"type": "Warning",\s*"reason": "[^"]*",\s*"message": "([^"]+)"', events)
-    event = event or re.search(r'"message": "([^"]+)"', events)
-    log_lines = [ln for ln in (results[2] if len(results) > 2 else "").splitlines() if ln.strip()]
-    log_line = log_lines[-1] if log_lines else "(no log output)"
+    pod = _worst_pod(done.get("k8s_list_pods", ""))
+    pods = done.get("k8s_list_pods", "")
+    reason = re.search(r'"reason": "([A-Za-z]+)"', pods)
+    logs = [ln for ln in done.get("k8s_pod_logs", "").splitlines() if ln.strip()]
+    log_line = logs[-1] if logs else ""
+    if pod:
+        summary = f"Pod `{pod}` keeps crashing ({reason.group(1) if reason else 'unknown state'})."
+        cause = f"The container exits at startup: `{log_line or '(no log output)'}`."
+    else:
+        summary = "I looked at the service's mapped systems; see the evidence."
+        cause = "See the evidence below."
     text = "\n".join([
-        "## Summary",
-        f"Pod `{pod}` keeps crashing ({reason.group(1) if reason else 'unknown state'}).",
-        "## Evidence",
-        f"- pod state: {reason.group(1) if reason else '?'}, last exit: "
-        f"{exit_reason.group(1) if exit_reason else '?'}",
-        f"- event: {event.group(1) if event else 'none'}",
-        f"- last log line: `{log_line}`",
-        "## Likely root cause",
-        f"The container exits at startup: `{log_line}`.",
-        "## Confidence",
-        "medium: the log line and the restart loop agree.",
+        "## Summary", summary,
+        "## Evidence", *_evidence(done),
+        "## Likely root cause", cause,
+        "## Confidence", "medium: the log line and the restart loop agree." if pod
+        else "low: limited data.",
         "## Proposed fix",
         "1. Fix the configuration named in the log line and roll out again (risk: low).",
     ])  # fmt: skip

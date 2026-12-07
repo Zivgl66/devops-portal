@@ -151,11 +151,12 @@ CATALOG: list[Entry] = [
         "argocd",
         "Argo CD",
         "ci_cd",
-        "planned",
+        "built",
         5,
-        "Application sync and health, last sync result, diff summary.",
-        read_tools=("app_status",),
-        config=("base_url",),
+        "Application sync and health, the last sync result (with failed resources), unhealthy "
+        "resources and recent revisions.",
+        read_tools=("argocd_app_status",),
+        config=("base_url", "verify_tls", "apps"),
         secrets=("token",),
     ),
     # --- observability ------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args, get_origin
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field, StringConstraints
@@ -210,6 +210,33 @@ def _service_out(s: Service) -> ServiceAdminOut:
         is_active=s.is_active,
         infra=parse_infra(s.infra),
     )
+
+
+class InfraField(BaseModel):
+    key: str
+    label: str
+    required: bool
+    array: bool
+    help: str
+
+
+@router.get("/services/infra-fields")
+async def infra_fields(_: AdminDep) -> dict[str, list[InfraField]]:
+    """The "Where it runs" form: one section per connector type, its fields (all text)."""
+    out: dict[str, list[InfraField]] = {}
+    for kind, field in ServiceInfra.model_fields.items():
+        model = next(a for a in get_args(field.annotation) if a is not type(None))
+        out[kind] = [
+            InfraField(
+                key=key,
+                label=key.replace("_", " ").capitalize(),
+                required=f.is_required(),
+                array=get_origin(f.annotation) is list,
+                help=f.description or "",
+            )
+            for key, f in model.model_fields.items()
+        ]
+    return out
 
 
 @router.get("/services")

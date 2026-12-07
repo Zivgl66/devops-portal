@@ -34,3 +34,17 @@ spec:
   secretRef:
     name: fake-k8s
     keys: { token: token }
+---
+# Argo CD for the agent: scripts/fake_ops.py (app checkout-api, Degraded after a bad sync).
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: argocd
+spec:
+  type: argocd
+  config:
+    base_url: http://fake-ops:8080/argocd
+    apps: ["*"]
+  secretRef:
+    name: fake-ops
+    keys: { token: token }

@@ -29,7 +29,7 @@ possible). Set per connector, per action and per repo/job; the most specific set
 | Source control | `bitbucket` | planned (Phase 5) | get_file, list_commits, get_pull_request | open_pr |
 | Source control | `azure_devops` | planned (Phase 5) | get_file, list_commits, get_pull_request | open_pr |
 | CI/CD | `jenkins` | planned (Phase 5) | get_build, console_tail, nexus_iq_report_link | trigger_job |
-| CI/CD | `argocd` | planned (Phase 5) | app_status | – |
+| CI/CD | `argocd` | **built** | argocd_app_status | – |
 | Observability | `prometheus` | planned (Phase 5) | query, query_range, alerts | – |
 | Observability | `loki` | planned (Phase 5) | query_logs | – |
 | Observability | `elasticsearch` | planned (Phase 5) | search_logs | – |
@@ -146,10 +146,24 @@ Azure DevOps Services **and** on-prem Azure DevOps Server / TFS. Yours is **Azur
 - **Config:** `base_url`, `jobs` (allowlist with parameters), `approvalMode`
 - **Secrets:** `user`, `api_token` (Build permission on the allowlisted jobs only)
 
-### `argocd`: Argo CD (planned, Phase 5)
+### `argocd`: Argo CD (built)
 
-- **Read:** `app_status` (sync and health, last sync result, diff summary) · **Config:**
-  `base_url` · **Secrets:** `token` (a read-only account)
+`argocd_app_status` reads one Application: sync status and revision, health (and its message),
+conditions, the last sync operation (phase, message, failed resources), resources that aren't
+Healthy, and the last three deployed revisions. That is usually enough to tie a breakage to a
+deploy ("Degraded since the 09:58 sync of a1b2c3d").
+
+| Config | Meaning |
+| --- | --- |
+| `base_url` | Argo CD server URL, e.g. `https://argocd.example` |
+| `verify_tls` | check the server certificate (default on) |
+| `apps` | glob allowlist of application names the agent may read (default `*`) |
+
+**Secret:** `token`, an API token of a read-only local account. In `argocd-cm` add
+`accounts.portal: apiKey`, in `argocd-rbac-cm` give it `p, portal, applications, get, */*, allow`,
+then `argocd account generate-token --account portal`.
+
+**Map a service** in Admin › Services › Where it runs › Argo CD: `app` is the Application name.
 
 ## Observability
 

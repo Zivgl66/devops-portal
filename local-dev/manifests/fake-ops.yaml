@@ -1,0 +1,38 @@
+# Stand-ins for Argo CD, Jenkins, Prometheus... (api/scripts/fake_ops.py) for the diagnosis agent.
+# Runs from the portal's API image, which `task images` loads into kind.
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-ops
+spec:
+  selector:
+    app: fake-ops
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fake-ops
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fake-ops
+  template:
+    metadata:
+      labels:
+        app: fake-ops
+    spec:
+      containers:
+        - name: fake-ops
+          image: devops-portal-api:dev
+          imagePullPolicy: Never
+          command: ["uvicorn", "scripts.fake_ops:app", "--host", "0.0.0.0", "--port", "8080"]
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /health, port: 8080 }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 192Mi }

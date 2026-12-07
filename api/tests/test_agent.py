@@ -6,8 +6,6 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from cryptography.fernet import Fernet
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
 
 from app.agent import runner
@@ -21,23 +19,11 @@ from scripts import fake_k8s
 from tests.conftest import Actors
 from tests.test_tickets import PROBLEM
 
-KEY = Fernet.generate_key().decode()
 TOKEN = "REDACTED"
 
 
 def kube() -> httpx.ASGITransport:
     return httpx.ASGITransport(app=fake_k8s.app)
-
-
-@pytest.fixture
-async def env(app_factory, tmp_path):
-    """(actors, app): an app with a kubernetes connector to the fake API server."""
-    folder = tmp_path / "connectors"
-    folder.mkdir()
-    app = app_factory(connectors_encryption_key=KEY, connectors_path=str(folder))
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        actors = await Actors(c).ready("admin", "contributor", "user")
-        yield actors, app
 
 
 async def add_cluster(actors: Actors, token: str = TOKEN) -> None:
@@ -310,7 +296,7 @@ async def test_service_infra_round_trips(env):
     assert row["infra"]["kubernetes"]["namespace"] == "shop"
     resp = await actors.call("admin", "PATCH", f"/api/admin/services/{sid}",
                              json={"infra": {}})  # fmt: skip
-    assert resp.json()["infra"] == {"kubernetes": None}
+    assert not any(resp.json()["infra"].values())
 
 
 # --- worker -------------------------------------------------------------------------------------
