@@ -1,0 +1,141 @@
+"""Test setup: a fresh Postgres database per run, migrated with the real Alembic scripts.
+
+Needs Postgres reachable at PORTAL_TEST_DATABASE_URL (default: the compose `db` service on
+localhost:5433). Start it with `docker compose up -d db` from the repo root.
+"""
+
+import asyncio
+import os
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+
+from app.config import Settings
+from app.main import create_app
+
+TEST_DB_URL = os.environ.get(
+    "PORTAL_TEST_DATABASE_URL",
+    "postgresql+asyncpg://portal:REDACTED@localhost:5433/devops_portal_test",
+)
+API_DIR = Path(__file__).resolve().parents[1]
+
+
+async def _recreate_database(url: str) -> None:
+    parsed = make_url(url)
+    admin = create_async_engine(parsed.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    async with admin.connect() as conn:
+        await conn.execute(text(f'DROP DATABASE IF EXISTS "{parsed.database}" WITH (FORCE)'))
+        await conn.execute(text(f'CREATE DATABASE "{parsed.database}"'))
+    await admin.dispose()
+
+
+def _migrate(url: str) -> None:
+    cfg = Config(str(API_DIR / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.attributes["configure_logger"] = False
+    command.upgrade(cfg, "head")
+
+
+@pytest.fixture(scope="session")
+async def engine() -> AsyncIterator[AsyncEngine]:
+    await _recreate_database(TEST_DB_URL)
+    await asyncio.to_thread(_migrate, TEST_DB_URL)  # alembic's env.py runs its own event loop
+    eng = create_async_engine(TEST_DB_URL)
+    yield eng
+    await eng.dispose()
+
+
+def make_settings(**overrides: Any) -> Settings:
+    values: dict[str, Any] = {
+        "env": "test",
+        "database_url": TEST_DB_URL,
+        "auth_mode": "dev",
+        "dev_auth_secret": "REDACTED",
+    }
+    values.update(overrides)
+    return Settings(_env_file=None, **values)
+
+
+@pytest.fixture
+async def connection(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
+    """One transaction per test, rolled back at the end: tests never see each other's rows,
+    and the data seeded by the migrations (ticket types, categories) stays put."""
+    async with engine.connect() as conn:
+        transaction = await conn.begin()
+        try:
+            yield conn
+        finally:
+            await transaction.rollback()
+
+
+@pytest.fixture
+def db(connection: AsyncConnection) -> async_sessionmaker[AsyncSession]:
+    """Sessions that share the test's transaction (app commits become savepoints)."""
+    return async_sessionmaker(
+        bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+
+
+@pytest.fixture
+async def app_factory(
+    engine: AsyncEngine, db: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> AsyncIterator[Callable[..., FastAPI]]:
+    def build(**setting_overrides: Any) -> FastAPI:
+        setting_overrides.setdefault("storage_local_path", str(tmp_path / "attachments"))
+        application = create_app(make_settings(**setting_overrides))
+        application.state.engine = engine
+        application.state.sessionmaker = db
+        return application
+
+    yield build
+
+
+@pytest.fixture
+async def client(app_factory: Callable[..., FastAPI]) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=app_factory()), base_url="http://test") as c:
+        yield c
+
+
+async def dev_headers(client: AsyncClient, persona: str) -> dict[str, str]:
+    resp = await client.post("/api/auth/dev/login", json={"persona": persona})
+    resp.raise_for_status()
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+class Actors:
+    """Signed-in dev personas for a test. Each one's user row exists once `ready()` ran."""
+
+    def __init__(self, client: AsyncClient) -> None:
+        self.client = client
+        self.headers: dict[str, dict[str, str]] = {}
+        self.ids: dict[str, str] = {}
+
+    async def ready(self, *personas: str) -> "Actors":
+        for p in personas:
+            self.headers[p] = await dev_headers(self.client, p)
+            me = await self.client.get("/api/me", headers=self.headers[p])
+            self.ids[p] = me.json()["id"]
+        return self
+
+    async def call(self, persona: str, method: str, url: str, **kwargs: Any) -> Any:
+        return await self.client.request(method, url, headers=self.headers[persona], **kwargs)
+
+
+@pytest.fixture
+async def actors(client: AsyncClient) -> Actors:
+    return await Actors(client).ready("admin", "contributor", "user", "user2")

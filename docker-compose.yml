@@ -1,0 +1,95 @@
+# Local development stack.  `docker compose up -d --build`
+#   web        http://localhost:3030   (SPA + /api proxy)
+#   api        http://localhost:8030   (docs at /api/docs)
+#   mailpit    http://localhost:8025   (every email the portal sends lands here)
+#   fake-jira  http://localhost:8031   (a stand-in for Jira Data Center)
+#   db         localhost:5433          (postgres / pgvector, user+password "portal")
+# All ports bind to 127.0.0.1 only. Any PORTAL_* value can be overridden in .env.
+name: devops-portal
+
+x-portal: &portal
+  build: ./api
+  image: devops-portal-api:latest
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    PORTAL_DATABASE_URL: postgresql+asyncpg://portal:REDACTED@db:5432/devops_portal
+    PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:-http://localhost:3030}
+    PORTAL_EMAIL_BACKEND: ${PORTAL_EMAIL_BACKEND:-smtp}
+    PORTAL_SMTP_HOST: ${PORTAL_SMTP_HOST:-mailpit}
+    PORTAL_SMTP_PORT: ${PORTAL_SMTP_PORT:-1025}
+    PORTAL_EMAIL_FROM: "${PORTAL_EMAIL_FROM:-DevOps Portal <devops-portal@example.dev>}"
+    PORTAL_JIRA_BASE_URL: ${PORTAL_JIRA_BASE_URL:-http://fake-jira:8080}
+    PORTAL_JIRA_BROWSE_URL: ${PORTAL_JIRA_BROWSE_URL:-http://localhost:8031}
+    PORTAL_JIRA_TOKEN: ${PORTAL_JIRA_TOKEN:-REDACTED}
+    PORTAL_JIRA_DEFAULT_PROJECT: ${PORTAL_JIRA_DEFAULT_PROJECT:-OPS}
+    PORTAL_WORKER_INTERVAL_SECONDS: ${PORTAL_WORKER_INTERVAL_SECONDS:-5}
+  volumes:
+    - attachments:/data/attachments
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: portal
+      POSTGRES_PASSWORD: REDACTED
+      POSTGRES_DB: devops_portal
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U portal -d devops_portal"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: *portal
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --proxy-headers"]
+    ports:
+      - "127.0.0.1:8030:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    <<: *portal
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      api:
+        condition: service_healthy # the api runs the migrations
+
+  web:
+    build: ./web
+    environment:
+      API_UPSTREAM: http://api:8000
+    ports:
+      - "127.0.0.1:3030:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:8025:8025"
+
+  fake-jira:
+    image: devops-portal-api:latest
+    command: ["uvicorn", "scripts.fake_jira:app", "--host", "0.0.0.0", "--port", "8080"]
+    ports:
+      - "127.0.0.1:8031:8080"
+    depends_on:
+      api:
+        condition: service_started
+
+volumes:
+  db-data:
+  attachments:

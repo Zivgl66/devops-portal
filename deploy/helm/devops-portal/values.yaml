@@ -1,0 +1,103 @@
+image:
+  # Registry/prefix the images are pushed to, e.g. registry.example.internal/devops-portal
+  registry: ""
+  # Defaults to the chart's appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+api:
+  image: devops-portal-api
+  # More than one replica needs storage.backend=s3 or a ReadWriteMany volume (see `storage`).
+  replicas: 1
+  # Run `alembic upgrade head` in an initContainer before the API starts. Safe with several
+  # replicas: migrations take a Postgres advisory lock.
+  migrateOnStart: true
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+worker:
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
+
+web:
+  image: devops-portal-web
+  replicas: 2
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { memory: 128Mi }
+  service:
+    type: ClusterIP
+    nodePort: null # only with type NodePort
+
+# Where ticket attachments are kept.
+storage:
+  backend: local # local | s3
+  # local: a PersistentVolumeClaim mounted into the API at /data/attachments
+  persistence:
+    size: 10Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    existingClaim: ""
+  # s3: AWS S3 or any S3-compatible store; credentials come from the usual AWS chain
+  # (IRSA / pod identity, or AWS_* keys in the existing Secret)
+  s3:
+    bucket: ""
+    prefix: attachments/
+    endpointUrl: "" # e.g. https://minio.example.internal for MinIO
+  maxAttachmentMb: 25
+
+# Non-secret settings, passed to the API as PORTAL_* environment variables (ConfigMap).
+config:
+  PORTAL_ENV: production
+  PORTAL_AUTH_MODE: entra
+  PORTAL_ENTRA_TENANT_ID: ""
+  PORTAL_ENTRA_CLIENT_ID: ""
+  # links in emails and Jira issues point here
+  PORTAL_PUBLIC_URL: https://devops-portal.example.internal
+  # email: log (nothing sent) | smtp | ses. SES uses the pod's AWS identity (IRSA / keys in the Secret).
+  PORTAL_EMAIL_BACKEND: log
+  PORTAL_EMAIL_FROM: "DevOps Portal <devops-portal@example.com>"
+  PORTAL_NOTIFY_TEAM_EMAIL: "" # one shared inbox for new-ticket mail; empty = each team member
+  # Jira Data Center: set both to enable (the token goes in the Secret as PORTAL_JIRA_TOKEN)
+  PORTAL_JIRA_BASE_URL: ""
+  PORTAL_JIRA_DEFAULT_PROJECT: ""
+  PORTAL_LLM_PROVIDER: litellm
+  PORTAL_LLM_BASE_URL: ""
+  PORTAL_LLM_MODEL: claude-opus-5-5
+  PORTAL_AWS_REGION: us-east-1
+
+# Secret settings come from a Secret you create (secret store / ExternalSecrets / sealed secrets).
+# Keys it can hold: PORTAL_DATABASE_URL (postgresql+asyncpg://..., required), PORTAL_JIRA_TOKEN,
+# PORTAL_SMTP_PASSWORD, PORTAL_GRAPH_CLIENT_SECRET, PORTAL_LLM_API_KEY, AWS_* (if not using IRSA).
+existingSecret: devops-portal
+
+ingress:
+  enabled: true
+  className: ""
+  host: devops-portal.example.internal
+  annotations: {}
+  tls: []
+  #  - secretName: devops-portal-tls
+  #    hosts: [devops-portal.example.internal]
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile: { type: RuntimeDefault }
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,22 @@
+{{- $s := .Values.storage -}}
+{{- if and (eq $s.backend "local") (gt (int .Values.api.replicas) 1) (not (has "ReadWriteMany" $s.persistence.accessModes)) }}
+{{- fail "storage.backend=local with a ReadWriteOnce volume supports only api.replicas=1: use storage.backend=s3 or a ReadWriteMany volume" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "portal.fullname" . }}
+  labels:
+    {{- include "portal.labels" . | nindent 4 }}
+data:
+  {{- range $key, $value := .Values.config }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+  PORTAL_STORAGE_BACKEND: {{ $s.backend | quote }}
+  PORTAL_STORAGE_LOCAL_PATH: "/data/attachments"
+  PORTAL_MAX_ATTACHMENT_MB: {{ $s.maxAttachmentMb | quote }}
+  {{- if eq $s.backend "s3" }}
+  PORTAL_S3_BUCKET: {{ required "storage.s3.bucket is required when storage.backend=s3" $s.s3.bucket | quote }}
+  PORTAL_S3_PREFIX: {{ $s.s3.prefix | quote }}
+  PORTAL_S3_ENDPOINT_URL: {{ $s.s3.endpointUrl | quote }}
+  {{- end }}

@@ -1,0 +1,49 @@
+# Helm values for the local kind cluster. The images are built on this machine and loaded
+# into kind (`task images`), so they are never pulled from a registry.
+image:
+  registry: ""
+  tag: dev
+  pullPolicy: Never
+
+api:
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 512Mi }
+
+web:
+  replicas: 1
+  service:
+    type: NodePort
+    nodePort: 30080 # kind maps this to http://localhost:3040
+
+config:
+  PORTAL_ENV: development
+  PORTAL_AUTH_MODE: dev
+  PORTAL_ENTRA_TENANT_ID: ""
+  PORTAL_ENTRA_CLIENT_ID: ""
+  PORTAL_PUBLIC_URL: http://localhost:3040
+  # email goes to the in-cluster Mailpit (inbox: http://localhost:3041)
+  PORTAL_EMAIL_BACKEND: smtp
+  PORTAL_SMTP_HOST: mailpit
+  PORTAL_SMTP_PORT: "1025"
+  PORTAL_EMAIL_FROM: "DevOps Portal <devops-portal@example.dev>"
+  # the fake Jira Data Center (http://localhost:3042); the token is in the Secret
+  PORTAL_JIRA_BASE_URL: http://fake-jira:8080
+  PORTAL_JIRA_BROWSE_URL: http://localhost:3042
+  PORTAL_JIRA_DEFAULT_PROJECT: OPS
+  PORTAL_WORKER_INTERVAL_SECONDS: "5"
+  PORTAL_LLM_PROVIDER: litellm
+  PORTAL_LLM_BASE_URL: ""
+  PORTAL_LLM_MODEL: claude-opus-5-5
+
+# Created by `task secret` (database URL + dev sign-in secret)
+existingSecret: devops-portal
+
+ingress:
+  enabled: false
+
+storage:
+  backend: local
+  persistence:
+    size: 1Gi

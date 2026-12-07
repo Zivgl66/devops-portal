@@ -1,0 +1,97 @@
+# DevOps Portal
+
+An internal portal where teams sign in with Microsoft Entra ID and open tickets with the DevOps
+team: problems, bugs, feature requests and new services. The plan, decisions and phases are in
+[PLAN.md](PLAN.md).
+
+**Status:** Phase 2 (notifications, SLA, Jira) done. Built so far:
+- **Phase 0:** Entra sign-in and roles, the app shell, the Helm chart, CI.
+- **Phase 1:** ticket types with an admin form builder, the request form, the workflow,
+  assignment, comments and internal notes, attachments, watchers, the timeline, the queue,
+  search, and admin pages for services, categories, users and teams.
+- **Phase 2:** the notification bell (live), email through a worker (SMTP/SES), per-person email
+  settings, SLA timers with warnings and breach alerts, auto-close, and Jira Data Center links.
+
+Next is Phase 3: the dashboard.
+
+## Run it locally
+
+Two ways:
+
+- **docker compose** (below): the quickest loop for coding.
+- **kind**: the real Helm chart on a local Kubernetes cluster. See [local-dev/](local-dev/README.md):
+  `cd local-dev && task up`, then http://localhost:3040.
+
+Compose needs Docker.
+
+```bash
+cp .env.example .env          # optional: the defaults run in dev sign-in mode
+docker compose up -d --build
+```
+
+| What | Where |
+|---|---|
+| Portal | http://localhost:3030 |
+| API docs | http://localhost:8030/api/docs |
+| Postgres | `localhost:5433` (user/password `portal`) |
+| Mailpit (every email sent) | http://localhost:8025 |
+| Fake Jira Data Center | http://localhost:8031 |
+| Attachments | the `attachments` Docker volume |
+
+Compose also runs the **worker** (email, SLA alerts, Jira sync). Email setup for real
+deployments (SES) and Jira Data Center are covered in [docs/integrations.md](docs/integrations.md).
+
+In dev mode the sign-in page lets you pick a persona: **Ada Admin**, **Cole Contributor**
+(DevOps team), **Uma User** (Payments) or **Dan Data** (Data). To use real Entra sign-in, follow
+[docs/entra-setup.md](docs/entra-setup.md).
+
+## Develop
+
+**API** (`api/`, Python 3.12 + uv):
+
+```bash
+cd api
+uv sync
+docker compose up -d db                 # tests use a throwaway database on the compose Postgres
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+uv run uvicorn app.main:create_app --factory --reload --port 8030   # outside Docker
+```
+
+**Web** (`web/`, React + TypeScript + Vite):
+
+```bash
+cd web
+npm install
+npm run dev          # http://localhost:5173, proxies /api to localhost:8030
+npm test             # unit tests (Vitest)
+npm run e2e          # Playwright against the compose stack on :3030
+                     # (first time: npx playwright install chromium)
+```
+
+**Check the LLM gateway** (do this before Phase 4). Set `PORTAL_LLM_*` in `.env`, then:
+
+```bash
+cd api && uv run python scripts/llm_smoke.py
+```
+
+It checks that your LiteLLM proxy serves Claude through the Messages API with tool use and
+streaming, plus embeddings.
+
+## Layout
+
+```
+api/                 FastAPI app + worker (app/worker.py), Alembic migrations, tests,
+                     scripts/llm_smoke.py, scripts/fake_jira.py
+web/                 React SPA, served by nginx (which also proxies /api)
+deploy/helm/         Helm chart (api + web + ingress; migrations run in an initContainer)
+local-dev/           kind cluster + Taskfile to run the chart locally
+docs/                setup guides
+.github/workflows/   CI: lint, tests, chart lint, e2e on compose and on kind
+```
+
+## Configuration
+
+Every API setting is a `PORTAL_*` environment variable. See [.env.example](.env.example). In
+Kubernetes, non-secret values go in `values.yaml → config`, and secrets go in the Secret named by
+`existingSecret`.

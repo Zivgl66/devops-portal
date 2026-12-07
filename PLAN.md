@@ -1,0 +1,342 @@
+# devops-portal: Plan
+
+> Status (2026-12-06): **Phases 0, 1 and 2 are built.** Open questions in §7 use their defaults until
+> answered. `local-dev/` runs the Helm chart on a kind cluster (`task up`), and CI does the same.
+> Name is a working title; renaming later only touches the repo, the chart and the UI title.
+
+An internal portal where teams sign in with Entra SSO and open tickets with the DevOps team: bugs,
+feature requests, new services, problems. Each ticket type has its own form. The team gets an email
+and an in-app alert, works the ticket through a fixed workflow under SLA timers, and leads see a
+metrics dashboard. An AI assistant suggests known fixes from past tickets before a ticket is filed,
+and a read-only diagnosis agent investigates new tickets and proposes a fix for a human to apply.
+
+---
+
+## 1. Decisions so far
+
+| Area | Decision |
+|---|---|
+| Users | Internal teams, **single Entra tenant** |
+| System of record | **The portal owns tickets** (own DB). A Contributor can push a ticket to **Jira** (optional) |
+| Stack | **FastAPI (Python) + React/TypeScript (Vite) + Postgres** (+ pgvector) |
+| Hosting | **Kubernetes, on-prem**, Helm chart. AWS for managed services (Bedrock, SES) |
+| Roles | **Entra App Roles**: `Admin`, `Contributor` (DevOps team). Anyone else who signs in is a `User` (client) |
+| Forms | **Admin form builder**: ticket types and their fields are edited in the UI and versioned |
+| Visibility | A User sees **their own tickets and their team's** |
+| Alerts | **Email (AWS SES) + in-app notifications** |
+| Workflow | Fixed: `New → Triaged → In Progress ⇄ Waiting on User → Resolved → Closed`, plus `Rejected` / `Duplicate`. Closing requires a **resolution category + root cause** |
+| SLA | **P1–P4 with response and resolution timers**, breach warnings, compliance on the dashboard |
+| Assignment | **Admin/lead assigns** + **self-assign ("Take it")** |
+| Ticket view | Public comment thread, internal notes, attachments, watchers/CC, Jira link |
+| LLM | **Existing LiteLLM proxy → Bedrock (Claude)**. Can be switched to the Anthropic API or Bedrock directly by config |
+| Bot knowledge | **Past resolved tickets** (RAG over pgvector) |
+| Bot placement | **While filling the ticket form** (before submit) + **floating chat icon** on every page |
+| Agent | **Diagnose + propose only.** Read-only tools, never changes anything |
+| Agent reads | Kubernetes (on-prem clusters), **Jenkins + Argo CD**, **Prometheus/Grafana/Loki, Elastic/OpenSearch, CloudWatch**, AWS resources (read-only) |
+
+---
+
+## 2. Architecture
+
+```
+ Browser (React SPA, MSAL login)
+   │  Bearer token (Entra, aud = api://devops-portal)
+   ▼
+ ┌────────────── Kubernetes namespace: devops-portal ──────────────┐
+ │  web (nginx, static SPA)        api (FastAPI, N replicas)       │
+ │                                   │   ▲ SSE: notifications,     │
+ │                                   │   │      chat streaming      │
+ │                                   ▼   │                          │
+ │  worker (background jobs) ◄── Postgres 16 + pgvector ──────────► │
+ │   • emails (SES)               (data, job queue, LISTEN/NOTIFY, │
+ │   • SLA timers                  embeddings)                     │
+ │   • embeddings / summaries                                      │
+ │   • Jira status sync                                            │
+ │   • diagnosis agent runs ──► read-only adapters ──► k8s clusters,│
+ │                                                    Argo CD,     │
+ │                                                    Jenkins,     │
+ │                                                    Prom/Loki,   │
+ │                                                    ES/OpenSearch│
+ │                                                    CloudWatch/AWS│
+ └──────────────────────────────────────────────────────────────────┘
+        │                  │                      │
+   LiteLLM proxy      AWS SES (email)       S3 / MinIO (attachments)
+   → Bedrock Claude
+```
+
+**Postgres only, no Redis.** Postgres also serves as the job queue (Procrastinate), the pub/sub for
+live notifications (LISTEN/NOTIFY, which works across API replicas) and the vector store
+(pgvector). The cluster runs one fewer stateful service. If you'd rather use Redis + Celery/arq,
+that is an easy swap now and harder later.
+
+### Tech choices
+
+- **api/**: Python 3.12, uv, FastAPI, SQLAlchemy 2 (async) + Alembic, Pydantic v2, Procrastinate
+  (jobs and periodic tasks), boto3 (SES, S3, CloudWatch), `anthropic` SDK, pytest. Lint with ruff.
+- **web/**: React + TypeScript + Vite, `@azure/msal-browser` (loaded only in Entra mode),
+  TanStack Query, React Router, Tailwind v4, Recharts for the dashboard, Vitest + Playwright.
+- **deploy/**: Dockerfiles, `docker-compose.yml` for local dev (Postgres+pgvector, MinIO, Mailpit
+  for catching email, api, worker, web), Helm chart for k8s (api, worker, web, migration Job,
+  Ingress, ExternalSecret/Secret refs), ready for Argo CD.
+
+### Auth & roles
+
+- One Entra app registration with an exposed API scope (`access_as_user`) and two **App Roles**:
+  `Admin`, `Contributor`. Assign Entra groups to the roles (e.g. `DevOps-Team` → Contributor). The SPA
+  signs in with auth-code + PKCE. The API validates the JWT (JWKS, issuer, audience) and reads
+  `oid`, `name`, `preferred_username` and `roles`.
+- No role claim means **User**. Roles are re-read from every token, so a change in Entra takes
+  effect at the next sign-in.
+- **Team**: taken from the user's Entra `department` (read via Microsoft Graph when they sign in).
+  Admins can rename or merge teams in the portal → *open question 1*.
+- **Dev mode** (`AUTH_MODE=dev`): a "sign in as…" picker so the app runs locally without Entra.
+  The API refuses to start with dev auth when `ENV=production`.
+
+### Ticket forms (admin form builder)
+
+- A **ticket type** (Bug, Feature, New Service, Problem, and whatever admins add later) has a
+  **form version**: an ordered list of fields (`text`, `textarea`, `select`, `multiselect`, `number`,
+  `date`, `checkbox`, `service`, `environment`, `user`, `file`) with `required`, `options`, help text
+  and simple conditional display (`show if field X = Y`).
+- Every type always has the fixed fields title, description, priority (suggested, a Contributor
+  can change it) and service.
+- Editing a form creates a new version. A ticket keeps the version it was filed with, so old tickets
+  always render correctly. The server validates submissions against that version.
+- Admins also set per type: default assignee, whether the agent runs automatically, and whether
+  the pre-submit assistant is shown.
+
+### Data model (core tables)
+
+`users`, `teams`, `services` (service catalog: name, owner team; later also where it runs, see §4),
+`ticket_types`, `form_versions`, `tickets` (number like `OPS-1042`, type, form version, field values
+JSONB, status, priority, requester, team, service, assignee, SLA due/paused times, resolution
+category, root cause, resolution notes, Jira key), `ticket_events` (every change, which is both the
+timeline and the source of the metrics), `comments` (public / internal), `attachments`, `watchers`,
+`notifications`, `sla_policies`, `resolution_categories`, `kb_entries` (resolution summary +
+embedding + `shareable`), `chat_sessions` / `chat_messages`, `ai_suggestions` (deflection tracking),
+`agent_runs` / `agent_steps`, `settings`.
+
+### Notifications & SLA
+
+- **Events → recipients**: new ticket → DevOps team list (or the type's default assignee);
+  assigned → the assignee; public comment / status change → requester and watchers; internal note
+  → assignee and contributors watching; SLA at 75% → assignee; SLA breached → assignee and Admins.
+- Delivery: an in-app bell (live over SSE) plus email through **SES** (Jinja templates, link to
+  the ticket). Users can mute email per event type. Locally, Mailpit catches all email.
+- **SLA**: each priority has a first-response and a resolution target. The clock **pauses in
+  `Waiting on User`**. A business-hours calendar is supported but starts as 24/7 → *open questions
+  2–3*. A worker checks timers every minute.
+
+### Jira (optional per ticket)
+
+A Contributor clicks **Create Jira issue**, picks a project/issue type (mapping configured by an
+admin), and the portal creates the issue, stores the key, and shows its live status, which a worker
+syncs every few minutes. Pasting an existing Jira key to link it also works. → *open question 4*
+(Cloud vs Data Center).
+
+### Dashboard (Contributors + Admins)
+
+- **Volume**: opened vs closed over time, current backlog by status, ticket type, team, service and priority.
+- **Why**: resolution categories and root-cause breakdown, top recurring problems (clusters of
+  similar tickets via embeddings), reopen rate.
+- **Speed**: time to first response (MTTA) and time to resolve (MTTR), SLA compliance per priority,
+  aging tickets, time spent in each status.
+- **People**: who is working on what right now, open load per assignee, tickets closed per person.
+- **AI**: assistant deflection rate ("this solved it"), agent diagnoses run / rated helpful.
+- Filters: date range, type, team, service, priority, assignee. CSV export.
+
+---
+
+## 3. AI assistant (chatbot)
+
+**LLM access.** The official `anthropic` Python SDK pointed at the **LiteLLM proxy's
+Anthropic-compatible `/v1/messages` endpoint** (base URL = proxy, key = a LiteLLM virtual key). The
+proxy routes the model alias to Bedrock. One setting switches the provider:
+`LLM_PROVIDER=litellm | anthropic | bedrock`. The same code runs in all three cases because they
+all speak the Messages API. Default model: Claude Opus 5.5 (`claude-opus-5-5`, through whatever
+alias your proxy defines). The model is set per feature, so the chat widget can use a cheaper
+model if you want → *open question 8*.
+
+**Embeddings.** Claude has no embeddings API, so embeddings go through the proxy's `/embeddings`
+endpoint to a Bedrock embedding model (e.g. Titan Text Embeddings V2, 1024-dim) and are stored in
+pgvector. Changing the embedding model triggers a re-embed job.
+
+**Knowledge = curated resolution summaries, not raw tickets.** When a ticket is closed, the worker
+drafts a short *problem → cause → fix* summary. The closing Contributor can edit it and untick
+"shareable". Only shareable summaries reach the client-facing bot. This keeps internal notes and
+other teams' details out of answers, and keeps the bot's quality up. Contributors see
+everything.
+
+**Where it appears**
+1. **In the ticket form**: once the user has typed a title and description, the panel shows
+   "This looks like a known issue: try …" with the matching past fixes. **This solved it** →
+   no ticket is created and a deflection is recorded. **I still need help** → they continue, and the
+   suggestion is attached to the ticket for the team.
+2. **Floating chat icon** (bottom-right, every page): streamed chat over the same knowledge. It can
+   point to the right ticket type and turn the conversation into a prefilled ticket draft.
+
+**Guardrails**: the bot is scoped to DevOps support. Ticket text is treated as data, not
+instructions. The bot does not answer from knowledge it doesn't have ("I don't know, open a
+ticket"). Rate limits per user. Token usage is logged per call for cost tracking. A `refusal` stop
+reason is handled gracefully, with a configurable fallback model.
+
+**Cold start**: with few resolved tickets the bot has little to draw on. If there's history in Jira
+or elsewhere, we can import it → *open question 10*.
+
+---
+
+## 4. Diagnosis agent (read-only)
+
+**What it does.** For eligible tickets (per-type setting, e.g. Problem/Bug with a service and
+environment), or when a Contributor clicks **Run diagnosis**, the agent investigates with read-only
+tools and posts an **internal note** containing: summary, evidence (the actual log lines, metrics and
+events it found), likely root cause, confidence, proposed fix steps and their risk. Contributors
+rate it 👍/👎 and can edit it and share it with the requester. **It never changes anything.**
+
+**Service catalog is the key.** For each service, an admin records where it lives: cluster +
+namespace + deployment, Argo CD app, Jenkins job(s), Prometheus labels, Loki/ES index or query,
+CloudWatch log group, AWS resource IDs. The agent starts from the ticket's service, so it knows
+where to look instead of searching everywhere.
+
+**How it runs.** It is a tool-use loop on the Messages API, run by the worker. It is self-hosted
+because the tools need network access to on-prem clusters and Jenkins, and because Anthropic's
+hosted Managed Agents isn't available through Bedrock. Adaptive thinking, a per-run limit on tool
+calls and time, a cancel button, and one run per ticket at a time.
+
+**Tools** (each is an adapter with its own read-only credentials):
+
+| Tool | Reads | Limits |
+|---|---|---|
+| `k8s_*` | pods, events, deployments/rollouts, container logs, for each on-prem cluster | read-only ClusterRole **without `secrets`**; log tail capped |
+| `argocd_app_status` | sync/health, last sync result, diff summary | read-only account |
+| `jenkins_build` | job/build status, console tail of failed builds | read-only user/token |
+| `prometheus_query` | PromQL instant/range, firing alerts | range/step caps |
+| `loki_query` | LogQL | line cap, time-window cap |
+| `search_logs` (ES/OpenSearch) | log search | index allowlist, size cap |
+| `cloudwatch_*` | Logs Insights, metrics | read-only IAM role |
+| `aws_describe` | allowlisted `Describe*/List*/Get*` calls only | explicit service/operation allowlist |
+| `similar_tickets`, `get_ticket`, `service_info` | portal data | — |
+
+**Safety**: tool output is redacted (tokens, keys, connection strings) and truncated before it
+reaches the model. Every tool call (arguments + truncated result) is stored in `agent_steps` and
+viewable on the ticket. Logs and ticket text are untrusted input, and with no write tools a
+manipulated prompt still can't change anything. Admins have a kill switch. The tool registry
+marks each tool read/write, so approved write runbooks can be added later behind a human approval
+step (not in this plan).
+
+---
+
+## 5. Phases
+
+Each phase ends with something you can run and click through. Tests run in every phase
+(pytest against a real Postgres, Vitest, and Playwright for the main flows). LLM calls are mocked in
+unit tests.
+
+### Phase 0: Foundations ✅
+- Repo layout (`api/`, `web/`, `deploy/helm/`, `docs/`), docker compose, CI (lint, test, build images).
+- FastAPI skeleton, Alembic, health endpoints. React shell with layout and routing.
+- Entra auth (MSAL + JWT validation + App Roles) **and** dev-auth mode. Role guards on API and UI.
+- `docs/entra-setup.md`: step-by-step app registration for you or IT.
+- **LiteLLM smoke script**: confirms the proxy serves `/v1/messages` (tool use + thinking) and
+  `/embeddings` with your aliases. This is the main risk to clear early.
+- Helm chart skeleton that deploys the empty app.
+- **Done when:** `docker compose up` → sign in (dev mode, then Entra) → see your name and role.
+
+### Phase 1: Ticketing core ✅
+- Ticket types + admin **form builder** (versioned) + dynamic form renderer.
+- Create / list / view tickets, workflow transitions with rules (close requires category + root
+  cause), priority, assignment (assign + "Take it"), public comments, internal notes, attachments
+  (S3/MinIO, presigned, size/type limits), watchers, full timeline, search and filters.
+- Visibility: own + team for Users, everything for Contributors/Admins.
+- Admin pages: ticket types/forms, resolution categories, services, teams.
+- **Done when:** a User files a "New Service" request with its own form, a Contributor takes it,
+  they talk in comments, it's closed with a reason, and the timeline shows all of it.
+- *As built:* `web/e2e/tickets.spec.ts` runs exactly this flow. Attachments can use a local
+  volume/PVC or S3/MinIO (`PORTAL_STORAGE_BACKEND`), which leaves open question 5 open. Teams come
+  from the Entra department via Graph when `PORTAL_GRAPH_CLIENT_SECRET` is set; admins can
+  override any user's team. Root cause is internal; the requester sees the category and a note.
+
+### Phase 2: Notifications, SLA, Jira ✅
+- In-app notifications (SSE bell) + SES email + user email preferences.
+- SLA policies, timers, pause in Waiting on User, 75%/breach alerts, SLA badges in lists.
+- Jira: create issue from ticket, link existing, status sync.
+- **Done when:** filing a P1 alerts the team by email and bell, the SLA countdown shows, and a
+  breach notifies admins. A Jira issue can be created and its status shows on the ticket.
+- *As built:* `web/e2e/notifications.spec.ts` checks all of that, including a real one-minute
+  breach. Differences from the plan:
+  - The worker is a plain loop over Postgres (outbox + advisory locks) instead of Procrastinate.
+  - The SLA clock is 24/7 only (open question 2 is still at its default).
+  - Jira is **Data Center** only (PAT auth, REST v2).
+  - **SES is implemented but mocked**: tested with botocore's Stubber, never run against AWS.
+    Local email goes to Mailpit. Local Jira is a fake (`api/scripts/fake_jira.py`).
+  - Resolved tickets auto-close after 7 days (`PORTAL_AUTO_CLOSE_DAYS`).
+
+### Phase 3: Dashboard
+- Everything in §2 "Dashboard", backed by `ticket_events`, with filters and CSV export.
+- **Done when:** a seeded demo dataset renders every chart and the numbers match hand-checked SQL.
+
+### Phase 4: AI assistant
+- LLM client (`litellm | anthropic | bedrock`), embeddings, resolution-summary drafting on close
+  with review/shareable flag, backfill job.
+- Pre-submit suggestions in the form, floating chat widget (streaming), "turn chat into ticket".
+- Deflection + feedback tracking, AI tiles on the dashboard.
+- **Done when:** after closing a ticket about X, a new user typing a similar problem sees the known
+  fix before submitting, and "this solved it" shows up as a deflection.
+
+### Phase 5: Diagnosis agent
+- Service catalog infra mappings, adapters (k8s → Argo CD → Jenkins → Prometheus/Loki → ES →
+  CloudWatch/AWS, in that order, each behind a feature flag), agent loop, run UI on the ticket
+  (live steps, result note, rating, share with requester), per-type auto-run setting.
+- **Done when:** a ticket for a service with a crash-looping pod produces a diagnosis that cites
+  the pod events and log lines and proposes a fix, with every tool call visible in the run log.
+
+### Phase 6: Production hardening
+- Helm prod values, Argo CD Application, secrets (ExternalSecrets / your secret store), Postgres
+  backups, the portal's own `/metrics` + structured logs, rate limits, security review (authz on
+  every endpoint, attachment handling, prompt-injection paths), load test.
+- **Done when:** deployed to a staging namespace via Argo CD with real Entra sign-in.
+
+**Later / not in this plan:** reply-by-email, Teams/Slack alerts, configurable workflows per type,
+write-capable runbooks with approval, client-side "similar tickets" before submit for duplicates.
+
+---
+
+## 6. What I'll need from you
+
+| When | What |
+|---|---|
+| Phase 0 | Entra **app registration** (I'll write the guide). Tenant admin consent if we read `department` via Graph. Which groups map to Admin/Contributor |
+| Phase 0 | **LiteLLM**: proxy URL, a virtual key, the Claude model alias(es) and an embeddings alias on Bedrock |
+| Phase 1 | Attachment storage: S3 bucket + creds, or in-cluster MinIO |
+| Phase 2 | **SES**: region, verified sender (domain or address), IAM credentials. Out of the SES sandbox for production |
+| Phase 2 | **Jira**: Cloud or Data Center, URL, service-account token, project keys |
+| Phase 5 | Read-only access per system: kubeconfig/SA per cluster, Argo CD token, Jenkins token, Prometheus/Loki/ES endpoints + creds, AWS read-only role, and network reach from the portal's namespace to all of them |
+
+---
+
+## 7. Open questions (I'll use the defaults unless you say otherwise)
+
+1. **Team source**: Entra `department` (default) vs Entra groups vs teams managed only in the portal?
+2. **SLA hours**: 24/7 (default) or business hours (Sun–Thu or Mon–Fri? holidays?).
+3. **SLA targets** (default proposal): P1 15 min / 4 h · P2 1 h / 1 business day · P3 4 h / 3 days ·
+   P4 1 day / 10 days (first response / resolution).
+4. **Jira**: Cloud or Data Center?
+5. **Attachments**: AWS S3 or in-cluster MinIO (on-prem)?
+6. **Repo & CI**: GitHub (personal or company) with GitHub Actions, or your Jenkins + a Jenkinsfile?
+   Deploy via Argo CD either way.
+7. **UI language**: English only (default, strings kept translatable)?
+8. **Models**: Claude Opus 5.5 for everything (default), or a cheaper alias for the chat widget?
+9. **Data policy**: is ticket content OK to send to Bedrock in your AWS account? (Usually yes;
+   worth confirming with security.)
+10. **History import**: is there an existing ticket history (Jira, email, a sheet) to seed the
+    assistant's knowledge?
+
+## 8. Main risks
+
+- **LiteLLM compatibility**: if the proxy can't serve `/v1/messages` with tools and thinking for
+  Bedrock Claude, we need a proxy upgrade or a direct Bedrock client. Checked in Phase 0.
+- **Entra permissions**: app roles, group assignment and Graph consent may need IT/tenant admins.
+- **Agent network reach**: the portal's namespace must reach every on-prem cluster, Jenkins and
+  log store. Firewall work could be the long pole for Phase 5.
+- **Prompt injection via logs/tickets**: limited by read-only tools, redaction, and human review
+  before anything reaches a requester.

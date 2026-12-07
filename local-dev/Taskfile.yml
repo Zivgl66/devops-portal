@@ -1,0 +1,175 @@
+# Local Kubernetes for the DevOps Portal: a kind cluster running the real Helm chart.
+#   cd local-dev && task up   ->  portal http://localhost:3040 (dev sign-in)
+#                                  mailpit http://localhost:3041 · fake Jira http://localhost:3042
+# Every kubectl/helm call is pinned to the kind context, so your other clusters are never touched.
+version: "3"
+
+vars:
+  CLUSTER: devops-portal
+  CONTEXT: kind-{{.CLUSTER}}
+  NS: devops-portal
+  RELEASE: devops-portal
+  TAG: dev
+  URL: http://localhost:3040
+  MAILPIT_URL: http://localhost:3041
+  FAKE_JIRA_URL: http://localhost:3042
+  POSTGRES_IMAGE: pgvector/pgvector:pg16
+  MAILPIT_IMAGE: axllent/mailpit:latest
+  DB_URL: postgresql+asyncpg://portal:REDACTED@postgres:5432/devops_portal
+  KUBECTL: kubectl --context {{.CONTEXT}} -n {{.NS}}
+  HELM: helm --kube-context {{.CONTEXT}} -n {{.NS}}
+  # How to run uv; e.g. `task test UV="py -3.11 -m uv"` where uv isn't on PATH
+  UV: '{{.UV | default "uv"}}'
+
+tasks:
+  default:
+    desc: List the tasks
+    cmds: [task --list]
+    silent: true
+
+  up:
+    desc: Create the cluster and run the whole stack on it (safe to re-run)
+    cmds:
+      - task: tools
+      - task: cluster
+      - task: images
+      - task: deps
+      - task: secret
+      - task: deploy
+      - cmd: echo "DevOps Portal is up at {{.URL}} (dev sign-in) · mail {{.MAILPIT_URL}} · Jira {{.FAKE_JIRA_URL}}"
+        silent: true
+
+  tools:
+    desc: Check that docker, kind, kubectl and helm are installed
+    preconditions:
+      - sh: docker info
+        msg: "Docker isn't running. Start Docker Desktop (or the docker daemon) first."
+      - sh: kind version
+        msg: "kind is missing. Windows: winget install Kubernetes.kind | macOS: brew install kind"
+      - sh: kubectl version --client
+        msg: "kubectl is missing. Windows: winget install Kubernetes.kubectl | macOS: brew install kubectl"
+      - sh: helm version
+        msg: "helm is missing. Windows: winget install Helm.Helm | macOS: brew install helm"
+
+  cluster:
+    desc: Create the kind cluster (skipped when it exists)
+    status:
+      - kind get kubeconfig --name {{.CLUSTER}}
+    cmds:
+      - kind create cluster --config kind-config.yaml --wait 180s
+
+  images:
+    desc: Build the api and web images and load them (and Postgres) into kind
+    cmds:
+      - docker build -t devops-portal-api:{{.TAG}} ../api
+      - docker build -t devops-portal-web:{{.TAG}} ../web
+      - docker image inspect {{.POSTGRES_IMAGE}} > /dev/null 2>&1 || docker pull {{.POSTGRES_IMAGE}}
+      - docker image inspect {{.MAILPIT_IMAGE}} > /dev/null 2>&1 || docker pull {{.MAILPIT_IMAGE}}
+      - >-
+        kind load docker-image --name {{.CLUSTER}}
+        devops-portal-api:{{.TAG}} devops-portal-web:{{.TAG}} {{.POSTGRES_IMAGE}} {{.MAILPIT_IMAGE}}
+
+  namespace:
+    internal: true
+    cmds:
+      - kubectl --context {{.CONTEXT}} create namespace {{.NS}} --dry-run=client -o yaml | kubectl --context {{.CONTEXT}} apply -f -
+
+  deps:
+    desc: Run Postgres (pgvector), Mailpit and the fake Jira in the cluster
+    cmds:
+      - task: namespace
+      - "{{.KUBECTL}} apply -f manifests/"
+      - "{{.KUBECTL}} rollout status statefulset/postgres --timeout=180s"
+      - "{{.KUBECTL}} rollout status deployment/mailpit --timeout=120s"
+      - "{{.KUBECTL}} rollout status deployment/fake-jira --timeout=120s"
+
+  secret:
+    desc: Create the portal's Secret (database URL and dev sign-in secret)
+    cmds:
+      - task: namespace
+      - >-
+        {{.KUBECTL}} create secret generic {{.RELEASE}}
+        --from-literal=PORTAL_DATABASE_URL={{.DB_URL}}
+        --from-literal=PORTAL_DEV_AUTH_SECRET=REDACTED
+        --from-literal=PORTAL_JIRA_TOKEN=REDACTED
+        --dry-run=client -o yaml | {{.KUBECTL}} apply -f -
+
+  deploy:
+    desc: Install or upgrade the Helm chart with the local values
+    cmds:
+      - >-
+        {{.HELM}} upgrade --install {{.RELEASE}} ../deploy/helm/devops-portal
+        -f values-local.yaml --set image.tag={{.TAG}} --wait --timeout 5m
+
+  redeploy:
+    desc: After code changes, rebuild the images and restart the pods
+    cmds:
+      - task: images
+      - task: deploy
+      - "{{.KUBECTL}} rollout restart deployment/{{.RELEASE}}-api deployment/{{.RELEASE}}-worker deployment/{{.RELEASE}}-web deployment/fake-jira"
+      - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-api --timeout=180s"
+      - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-worker --timeout=180s"
+      - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-web --timeout=180s"
+
+  status:
+    desc: Show the pods, services and volumes
+    cmds:
+      - "{{.KUBECTL}} get pods,svc,pvc"
+
+  logs:
+    desc: "Follow logs: task logs -- api | worker | web | postgres"
+    cmds:
+      - >-
+        {{.KUBECTL}} logs -f --tail=100
+        {{if eq .CLI_ARGS "postgres"}}statefulset/postgres{{else}}deployment/{{.RELEASE}}-{{.CLI_ARGS | default "api"}}{{end}}
+
+  psql:
+    desc: Open psql on the cluster database
+    interactive: true
+    cmds:
+      - "{{.KUBECTL}} exec -it statefulset/postgres -- psql -U portal devops_portal"
+
+  db:forward:
+    desc: Forward the cluster database to localhost:5434
+    cmds:
+      - "{{.KUBECTL}} port-forward svc/postgres 5434:5432"
+
+  test:
+    desc: Run the API and web unit tests (API tests use the docker compose db on :5433)
+    cmds:
+      - task: test:api
+      - task: test:web
+
+  test:api:
+    desc: Run the API tests
+    dir: ../api
+    cmds:
+      - docker compose -f ../docker-compose.yml up -d --wait db
+      - "{{.UV}} run pytest -q"
+
+  test:web:
+    desc: Run the web unit tests
+    dir: ../web
+    cmds:
+      - npm test
+
+  e2e:
+    desc: Run the Playwright tests against the kind deployment
+    dir: ../web
+    env:
+      E2E_BASE_URL: "{{.URL}}"
+      MAILPIT_URL: "{{.MAILPIT_URL}}"
+      FAKE_JIRA_URL: "{{.FAKE_JIRA_URL}}"
+    cmds:
+      - npx playwright test
+
+  down:
+    desc: Uninstall the portal (keeps the cluster, the database and attachments)
+    cmds:
+      - "{{.HELM}} uninstall {{.RELEASE}}"
+
+  destroy:
+    desc: Delete the kind cluster and everything in it
+    prompt: This deletes the kind cluster '{{.CLUSTER}}' and all of its data. Continue?
+    cmds:
+      - kind delete cluster --name {{.CLUSTER}}

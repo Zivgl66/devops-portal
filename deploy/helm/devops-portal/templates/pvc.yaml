@@ -1,0 +1,20 @@
+{{- $p := .Values.storage.persistence -}}
+{{- if and (eq .Values.storage.backend "local") (not $p.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "portal.fullname" . }}-attachments
+  labels:
+    {{- include "portal.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep # don't lose attachments on `helm uninstall`
+spec:
+  accessModes:
+    {{- toYaml $p.accessModes | nindent 4 }}
+  {{- with $p.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $p.size }}
+{{- end }}

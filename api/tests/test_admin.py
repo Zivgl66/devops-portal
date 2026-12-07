@@ -1,0 +1,173 @@
+from tests.test_tickets import PROBLEM, open_ticket
+
+DB_FORM = {
+    "fields": [
+        {"key": "engine", "label": "Engine", "type": "select", "required": True,
+         "options": [{"value": "pg", "label": "PostgreSQL"}, {"value": "mysql", "label": "MySQL"}]},
+        {"key": "size_gb", "label": "Size (GB)", "type": "number"},
+    ]
+}  # fmt: skip
+
+
+async def test_admin_endpoints_are_admin_only(actors):
+    for url in ("/api/admin/ticket-types", "/api/admin/services", "/api/admin/teams"):
+        assert (await actors.call("contributor", "GET", url)).status_code == 403
+        assert (await actors.call("user", "GET", url)).status_code == 403
+
+
+async def test_create_ticket_type_and_use_it(actors):
+    resp = await actors.call(
+        "admin",
+        "POST",
+        "/api/admin/ticket-types",
+        json={"key": "database", "name": "Database request", "icon": "database",
+              "color": "violet", "form": DB_FORM},
+    )  # fmt: skip
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["form_version"] == 1
+    dup = await actors.call(
+        "admin", "POST", "/api/admin/ticket-types",
+        json={"key": "database", "name": "Again", "form": DB_FORM},
+    )  # fmt: skip
+    assert dup.status_code == 409
+
+    types = (await actors.call("user", "GET", "/api/ticket-types")).json()
+    assert types[-1]["key"] == "database"
+    ticket = await open_ticket(
+        actors, body={"type": "database", "title": "Need a db", "fields": {"engine": "pg"}}
+    )
+    assert ticket["fields"] == {"engine": "pg"}
+
+
+async def test_invalid_form_is_rejected(actors):
+    resp = await actors.call(
+        "admin", "POST", "/api/admin/ticket-types",
+        json={"key": "broken", "name": "Broken",
+              "form": {"fields": [{"key": "a", "label": "A", "type": "select"}]}},
+    )  # fmt: skip
+    assert resp.status_code == 422
+
+
+async def test_new_form_version_keeps_old_tickets_intact(actors):
+    types = (await actors.call("admin", "GET", "/api/admin/ticket-types")).json()
+    problem = next(t for t in types if t["key"] == "problem")
+    old_ticket = await open_ticket(actors, body=PROBLEM)
+
+    fields = problem["fields"] + [{"key": "region", "label": "Region", "type": "text",
+                                   "required": True}]  # fmt: skip
+    url = f"/api/admin/ticket-types/{problem['id']}/form"
+    saved = (await actors.call("admin", "PUT", url, json={"fields": fields})).json()
+    assert saved["form_version"] == 2
+    assert [v["version"] for v in saved["versions"]] == [2, 1]
+    # saving the same form again doesn't make a version 3
+    again = (await actors.call("admin", "PUT", url, json={"fields": fields})).json()
+    assert again["form_version"] == 2
+
+    # new tickets must fill the new field; the old one still renders with its own form
+    resp = await actors.call("user", "POST", "/api/tickets", json=PROBLEM)
+    assert resp.json()["detail"]["fields"] == {"region": "required"}
+    old = (await actors.call("user", "GET", f"/api/tickets/{old_ticket['key']}")).json()
+    assert old["form_version"] == 1
+    assert "region" not in [f["key"] for f in old["form"]]
+
+
+async def test_deactivated_type_is_hidden(actors):
+    types = (await actors.call("admin", "GET", "/api/admin/ticket-types")).json()
+    bug = next(t for t in types if t["key"] == "bug")
+    await actors.call("admin", "PATCH", f"/api/admin/ticket-types/{bug['id']}",
+                      json={"is_active": False})  # fmt: skip
+    visible = [t["key"] for t in (await actors.call("user", "GET", "/api/ticket-types")).json()]
+    assert "bug" not in visible
+    resp = await actors.call("user", "POST", "/api/tickets",
+                             json={"type": "bug", "title": "x" * 5})  # fmt: skip
+    assert resp.status_code == 422
+
+
+async def test_default_assignee(actors):
+    types = (await actors.call("admin", "GET", "/api/admin/ticket-types")).json()
+    problem = next(t for t in types if t["key"] == "problem")
+    url = f"/api/admin/ticket-types/{problem['id']}"
+    bad = await actors.call("admin", "PATCH", url, json={"default_assignee_id": actors.ids["user"]})
+    assert bad.status_code == 422
+    ok = await actors.call(
+        "admin", "PATCH", url, json={"default_assignee_id": actors.ids["contributor"]}
+    )
+    assert ok.json()["default_assignee"]["name"] == "Cole Contributor"
+
+    ticket = await open_ticket(actors, body=PROBLEM)
+    assert ticket["assignee"]["name"] == "Cole Contributor"
+    assert [a["type"] for a in ticket["activity"]] == ["created", "assigned"]
+
+    cleared = await actors.call("admin", "PATCH", url, json={"default_assignee_id": None})
+    assert cleared.json()["default_assignee"] is None
+
+
+async def test_services(actors):
+    created = await actors.call(
+        "admin", "POST", "/api/admin/services", json={"name": "Jenkins", "description": "CI"}
+    )
+    assert created.status_code == 201
+    service = created.json()
+    assert (await actors.call("admin", "POST", "/api/admin/services",
+                              json={"name": "Jenkins"})).status_code == 409  # fmt: skip
+    listed = (await actors.call("user", "GET", "/api/services")).json()
+    assert [s["name"] for s in listed] == ["Jenkins"]
+
+    await actors.call("admin", "PATCH", f"/api/admin/services/{service['id']}",
+                      json={"is_active": False})  # fmt: skip
+    assert (await actors.call("user", "GET", "/api/services")).json() == []
+    resp = await actors.call("user", "POST", "/api/tickets",
+                             json={**PROBLEM, "service_id": service["id"]})  # fmt: skip
+    assert resp.status_code == 422
+
+
+async def test_resolution_categories(actors):
+    created = await actors.call(
+        "admin", "POST", "/api/admin/resolution-categories", json={"name": "Capacity added"}
+    )
+    assert created.status_code == 201
+    category = created.json()
+    names = [
+        c["name"] for c in (await actors.call("user", "GET", "/api/resolution-categories")).json()
+    ]
+    assert "Capacity added" in names and "Fixed" in names
+    await actors.call("admin", "PATCH", f"/api/admin/resolution-categories/{category['id']}",
+                      json={"is_active": False})  # fmt: skip
+    names = [
+        c["name"] for c in (await actors.call("user", "GET", "/api/resolution-categories")).json()
+    ]
+    assert "Capacity added" not in names
+
+
+async def test_teams(actors):
+    created = await actors.call("admin", "POST", "/api/admin/teams", json={"name": "Mobile"})
+    assert created.status_code == 201
+    assert (await actors.call("admin", "POST", "/api/admin/teams",
+                              json={"name": "Payments"})).status_code == 409  # fmt: skip
+    teams = {
+        t["name"]: t["members"]
+        for t in (await actors.call("admin", "GET", "/api/admin/teams")).json()
+    }
+    assert teams["Payments"] == 1 and teams["Mobile"] == 0
+    renamed = await actors.call("admin", "PATCH", f"/api/admin/teams/{created.json()['id']}",
+                                json={"name": "Mobile apps"})  # fmt: skip
+    assert renamed.json()["name"] == "Mobile apps"
+
+
+async def test_admin_cannot_deactivate_themselves(actors):
+    resp = await actors.call("admin", "PATCH", f"/api/admin/users/{actors.ids['admin']}",
+                             json={"is_active": False})  # fmt: skip
+    assert resp.status_code == 422
+
+
+async def test_deactivated_user_is_locked_out(actors):
+    await actors.call("admin", "PATCH", f"/api/admin/users/{actors.ids['user2']}",
+                      json={"is_active": False})  # fmt: skip
+    assert (await actors.call("user2", "GET", "/api/me")).status_code == 403
+
+
+async def test_user_search(actors):
+    team = (await actors.call("user", "GET", "/api/users?role=team")).json()
+    assert {u["name"] for u in team} == {"Ada Admin", "Cole Contributor"}
+    found = (await actors.call("user", "GET", "/api/users?q=dan")).json()
+    assert [u["name"] for u in found] == ["Dan Data"]

@@ -1,0 +1,9 @@
+DevOps Portal {{ .Chart.AppVersion }} is deployed.
+
+{{- if .Values.ingress.enabled }}
+  URL: http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}
+{{- end }}
+
+Before the API can start, the Secret "{{ .Values.existingSecret }}" must exist in this namespace
+with at least PORTAL_DATABASE_URL. Add the URL above as a SPA redirect URI on the Entra app
+registration (see docs/entra-setup.md).

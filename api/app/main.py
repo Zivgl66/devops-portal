@@ -1,0 +1,85 @@
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.auth.entra import EntraVerifier
+from app.config import Settings, get_settings
+from app.db import make_engine, make_sessionmaker
+from app.routes import admin, auth, catalog, health, me, notifications, sla, tickets
+from app.services.graph import GraphClient
+from app.services.hub import NotificationHub
+from app.services.jira import make_jira
+from app.storage import make_storage
+
+log = logging.getLogger("devops_portal")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """App factory (run with `uvicorn app.main:create_app --factory`)."""
+    settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Tests attach their own engine before startup; only create one if missing.
+        owns_engine = not hasattr(app.state, "engine")
+        if owns_engine:
+            app.state.engine = make_engine(settings.database_url)
+            app.state.sessionmaker = make_sessionmaker(app.state.engine)
+            # live notifications need a LISTEN connection; tests run without one
+            app.state.hub = NotificationHub(settings.database_url)
+            await app.state.hub.start()
+        log.info("devops-portal api starting (env=%s, auth=%s)", settings.env, settings.auth_mode)
+        yield
+        if app.state.hub is not None:
+            await app.state.hub.stop()
+        if app.state.graph is not None:
+            await app.state.graph.aclose()
+        if app.state.jira is not None:
+            await app.state.jira.aclose()
+        if owns_engine:
+            await app.state.engine.dispose()
+
+    app = FastAPI(
+        title="DevOps Portal API",
+        version="0.2.0",
+        lifespan=lifespan,
+        docs_url="/api/docs",
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+    )
+    app.state.settings = settings
+    app.state.storage = make_storage(settings)
+    app.state.jira = make_jira(settings)
+    app.state.hub = None
+    app.state.graph = None
+    if settings.auth_mode == "entra":
+        app.state.entra = EntraVerifier(settings.entra_tenant_id, settings.entra_client_id)
+        secret = settings.graph_client_secret.get_secret_value()
+        if secret:
+            app.state.graph = GraphClient(
+                settings.entra_tenant_id, settings.entra_client_id, secret
+            )
+
+    if settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+    for router in (
+        health.router,
+        auth.router,
+        me.router,
+        catalog.router,
+        tickets.router,
+        notifications.router,
+        sla.router,
+        admin.router,
+    ):
+        app.include_router(router)
+    return app
