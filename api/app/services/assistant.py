@@ -108,6 +108,11 @@ async def ensure_vector_index(session: AsyncSession, model: str, dim: int) -> st
     name = vector_index_name(model, dim)
     if name in _known_indexes:
         return name
+    # Two processes can reach this at once (the worker's embed job and an admin approving a
+    # summary). CREATE INDEX IF NOT EXISTS alone can still fail one of them with a duplicate
+    # pg_class row, so take a transaction-level lock on the index name first: the second waits,
+    # then finds the index (or builds it if the first rolled back).
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:n))"), {"n": name})
     exists = await session.scalar(
         select(func.count()).select_from(text("pg_indexes")).where(text("indexname = :n")),
         {"n": name},

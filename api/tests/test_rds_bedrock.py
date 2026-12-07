@@ -297,3 +297,44 @@ spec:
         runtime: Runtime = app.state.runtime
         assert runtime.assistant.embedder.model == "fake-embed-2"
         assert runtime.assistant.embedder.spec.dimensions == 512
+
+
+async def test_concurrent_index_creators_do_not_fail(engine):
+    """Two transactions creating the same new index at once: both succeed, one index exists."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.services import assistant as assistant_svc
+
+    model, dim = f"race-model-{asyncio.get_running_loop().time()}", 8
+    name = vector_index_name(model, dim)
+    assistant_svc._known_indexes.discard(name)
+    started = asyncio.Event()
+
+    async def create() -> None:
+        async with AsyncSession(engine) as session:
+            await ensure_vector_index(session, model, dim)
+            started.set()
+            await asyncio.sleep(0.3)  # hold the transaction open so the other one overlaps
+            await session.commit()
+
+    try:
+        await asyncio.gather(create(), create())
+        async with engine.connect() as conn:
+            count = await conn.scalar(
+                text("SELECT count(*) FROM pg_indexes WHERE indexname = :n"), {"n": name}
+            )
+        assert count == 1
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(f"DROP INDEX IF EXISTS {name}"))
+        assistant_svc._known_indexes.discard(name)
+
+
+async def test_wait_for_schema_sees_the_migrated_test_database(engine):
+    from scripts import wait_for_schema
+    from tests.conftest import TEST_DB_URL
+
+    want = wait_for_schema.heads()
+    assert want and await wait_for_schema.current(TEST_DB_URL, {}) == want

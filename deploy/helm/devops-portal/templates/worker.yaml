@@ -28,6 +28,23 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if .Values.worker.waitForMigrations.enabled }}
+      initContainers:
+        # The api's init container runs the migrations; on a first install the worker would
+        # otherwise start against an empty database. This only reads alembic_version.
+        - name: wait-for-migrations
+          image: {{ include "portal.image" (dict "root" . "name" .Values.api.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "scripts.wait_for_schema", "--timeout", {{ .Values.worker.waitForMigrations.timeoutSeconds | quote }}]
+          {{- include "portal.apiEnv" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- include "portal.dbCaMounts" . | nindent 12 }}
+      {{- end }}
       containers:
         - name: worker
           image: {{ include "portal.image" (dict "root" . "name" .Values.api.image) }}

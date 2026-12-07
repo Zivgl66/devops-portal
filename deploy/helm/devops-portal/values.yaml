@@ -19,6 +19,11 @@ api:
 
 worker:
   replicas: 1
+  # Wait (read-only) until the api's init container has migrated the database before starting.
+  # On timeout the pod fails and Kubernetes retries it.
+  waitForMigrations:
+    enabled: true
+    timeoutSeconds: 600
   resources:
     requests: { cpu: 50m, memory: 192Mi }
     limits: { memory: 384Mi }
