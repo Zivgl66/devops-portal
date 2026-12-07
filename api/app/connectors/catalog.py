@@ -1,0 +1,272 @@
+"""The map of every integration: built connector types plus the ones that are planned.
+
+The admin page groups connectors by these categories and shows planned types as disabled cards,
+so the whole picture is visible before anything is configured. docs/connectors.md describes the
+same list (tests/test_connectors_catalog.py keeps them in step).
+
+Status:
+  built     a connector type you can configure (Helm values or Admin -> Connectors)
+  settings  works today through PORTAL_* settings; becomes a connector type next
+  planned   not built yet; `phase` says when (PLAN.md)
+"""
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+from app.connectors.types import REGISTRY
+
+Status = Literal["built", "settings", "planned"]
+
+CATEGORIES: list[tuple[str, str]] = [
+    ("ai", "AI"),
+    ("ticketing", "Ticketing"),
+    ("notifications", "Notifications"),
+    ("source_control", "Source control"),
+    ("ci_cd", "CI/CD"),
+    ("observability", "Observability"),
+    ("platform", "Platform"),
+    ("security", "Security"),
+]
+
+
+@dataclass(frozen=True)
+class Entry:
+    type: str
+    label: str
+    category: str
+    status: Status
+    phase: int
+    description: str
+    read_tools: tuple[str, ...] = ()
+    write_tools: tuple[str, ...] = ()  # gated by approvalMode (required by default)
+    config: tuple[str, ...] = ()  # non-secret fields (planned types: the intended ones)
+    secrets: tuple[str, ...] = ()
+    notes: tuple[str, ...] = field(default=())
+
+
+CATALOG: list[Entry] = [
+    # --- AI -----------------------------------------------------------------------------------
+    Entry(
+        "llm",
+        "LLM gateway",
+        "ai",
+        "built",
+        4,
+        "Claude through your LiteLLM proxy, or Bedrock / the Anthropic API directly. Used by "
+        "the assistant (chat, summaries, ticket drafts).",
+        config=(
+            "provider",
+            "base_url",
+            "model",
+            "chat_model",
+            "fallback_model",
+            "effort",
+            "embedding_model",
+            "aws_region",
+        ),
+        secrets=("api_key", "aws_access_key_id", "aws_secret_access_key", "aws_session_token"),
+    ),
+    Entry(
+        "embeddings",
+        "Embedding model",
+        "ai",
+        "built",
+        4,
+        "Turns memory (ticket fixes, runbooks, notes) into vectors in pgvector. Titan Text "
+        "Embeddings V2 on Bedrock, directly or through LiteLLM.",
+        config=("provider", "base_url", "model", "dimensions", "batch_size", "aws_region"),
+        secrets=("api_key", "aws_access_key_id", "aws_secret_access_key", "aws_session_token"),
+    ),
+    # --- ticketing / notifications ------------------------------------------------------------
+    Entry(
+        "jira",
+        "Jira Data Center",
+        "ticketing",
+        "settings",
+        2,
+        "Create a Jira issue from a ticket or link one, and sync its status. Works today "
+        "through PORTAL_JIRA_* settings; moves to a connector next.",
+        read_tools=("get_issue",),
+        write_tools=("create_issue",),
+        config=("base_url", "browse_url", "default_project", "default_issue_type"),
+        secrets=("token",),
+        notes=("Creating issues is a person's click on the ticket, not an agent action.",),
+    ),
+    Entry(
+        "email",
+        "Email (SMTP / SES)",
+        "notifications",
+        "settings",
+        2,
+        "Notification email through an SMTP server or Amazon SES. Works today through "
+        "PORTAL_EMAIL_* / PORTAL_SMTP_* settings; moves to a connector next.",
+        config=("backend", "from", "smtp_host", "smtp_port", "smtp_starttls", "aws_region"),
+        secrets=("smtp_password", "aws_access_key_id", "aws_secret_access_key"),
+    ),
+    # --- source control -----------------------------------------------------------------------
+    Entry(
+        "bitbucket",
+        "Bitbucket Data Center",
+        "source_control",
+        "planned",
+        5,
+        "Self-hosted Bitbucket (Data Center first, REST 1.0; Cloud later). Read repos and PRs; "
+        "open a PR from the agent's own branch.",
+        read_tools=("get_file", "list_commits", "get_pull_request"),
+        write_tools=("open_pr",),
+        config=("base_url", "repos (project/repo allowlist, target branch)", "approvalMode"),
+        secrets=("token (HTTP access token)",),
+    ),
+    Entry(
+        "azure_devops",
+        "Azure DevOps / TFS",
+        "source_control",
+        "planned",
+        5,
+        "Azure DevOps Services or on-prem Azure DevOps Server / TFS: a collection URL (e.g. "
+        "https://tfs.example/tfs/DefaultCollection), project, PAT, and an api_version for "
+        "older servers. Read repos; open a PR from the agent's own branch.",
+        read_tools=("get_file", "list_commits", "get_pull_request"),
+        write_tools=("open_pr",),
+        config=("collection_url", "project", "api_version", "repos (allowlist)", "approvalMode"),
+        secrets=("pat",),
+        notes=("NTLM / Kerberos auth for on-prem servers is an open question.",),
+    ),
+    # --- CI/CD --------------------------------------------------------------------------------
+    Entry(
+        "jenkins",
+        "Jenkins",
+        "ci_cd",
+        "planned",
+        5,
+        "Build status and console tails of failed builds (incl. the Nexus IQ report link); "
+        "trigger allowlisted jobs with allowed parameters.",
+        read_tools=("get_build", "console_tail", "nexus_iq_report_link"),
+        write_tools=("trigger_job",),
+        config=("base_url", "jobs (allowlist + parameters)", "approvalMode"),
+        secrets=("user", "api_token"),
+    ),
+    Entry(
+        "argocd",
+        "Argo CD",
+        "ci_cd",
+        "planned",
+        5,
+        "Application sync and health, last sync result, diff summary.",
+        read_tools=("app_status",),
+        config=("base_url",),
+        secrets=("token",),
+    ),
+    # --- observability ------------------------------------------------------------------------
+    Entry(
+        "prometheus",
+        "Prometheus",
+        "observability",
+        "planned",
+        5,
+        "PromQL instant/range queries and firing alerts, with range/step caps.",
+        read_tools=("query", "query_range", "alerts"),
+        config=("base_url",),
+        secrets=("bearer_token",),
+    ),
+    Entry(
+        "loki",
+        "Loki",
+        "observability",
+        "planned",
+        5,
+        "LogQL with line and time-window caps.",
+        read_tools=("query_logs",),
+        config=("base_url", "tenant"),
+        secrets=("bearer_token",),
+    ),
+    Entry(
+        "elasticsearch",
+        "Elasticsearch / OpenSearch",
+        "observability",
+        "planned",
+        5,
+        "Log search over an index allowlist, size-capped.",
+        read_tools=("search_logs",),
+        config=("base_url", "indices (allowlist)"),
+        secrets=("api_key",),
+    ),
+    Entry(
+        "cloudwatch",
+        "CloudWatch",
+        "observability",
+        "planned",
+        5,
+        "Logs Insights queries and metrics with a read-only IAM role.",
+        read_tools=("logs_insights", "get_metric"),
+        config=("aws_region", "log_groups"),
+        secrets=("aws_access_key_id", "aws_secret_access_key"),
+    ),
+    # --- platform -----------------------------------------------------------------------------
+    Entry(
+        "kubernetes",
+        "Kubernetes",
+        "platform",
+        "planned",
+        5,
+        "Pods, events, rollouts and container logs per on-prem cluster, with a read-only "
+        "ClusterRole that can't read Secrets.",
+        read_tools=("get_pods", "get_events", "get_rollout", "pod_logs"),
+        config=("clusters (name, API URL)",),
+        secrets=("kubeconfig / service account token",),
+    ),
+    Entry(
+        "aws",
+        "AWS (read-only)",
+        "platform",
+        "planned",
+        5,
+        "Allowlisted Describe*/List*/Get* calls only.",
+        read_tools=("describe",),
+        config=("aws_region", "allowed operations"),
+        secrets=("aws_access_key_id", "aws_secret_access_key"),
+    ),
+    # --- security -----------------------------------------------------------------------------
+    Entry(
+        "nexus_iq",
+        "Sonatype Nexus IQ",
+        "security",
+        "planned",
+        5,
+        "CVE triage: an application's latest policy violations and remediation versions, "
+        "sorted into developer fix / DevOps base image / contact security.",
+        read_tools=("application", "report", "remediation"),
+        config=("base_url", "application id per service"),
+        secrets=("user_token",),
+    ),
+]
+
+
+def catalog() -> list[dict]:
+    """Categories with their entries, for the admin page."""
+    by_cat: dict[str, list[Entry]] = {key: [] for key, _ in CATEGORIES}
+    for entry in CATALOG:
+        by_cat[entry.category].append(entry)
+    return [
+        {
+            "key": key,
+            "label": label,
+            "items": [
+                {
+                    "type": e.type,
+                    "label": e.label,
+                    "status": e.status,
+                    "phase": e.phase,
+                    "description": e.description,
+                    "read_tools": list(e.read_tools),
+                    "write_tools": list(e.write_tools),
+                    "config": list(e.config),
+                    "secrets": list(e.secrets),
+                    "notes": list(e.notes),
+                    "configurable": e.status == "built" and e.type in REGISTRY,
+                }
+                for e in by_cat[key]
+            ],
+        }
+        for key, label in CATEGORIES
+    ]

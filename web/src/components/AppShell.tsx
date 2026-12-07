@@ -53,6 +53,10 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     ],
   },
   {
+    section: "Integrations",
+    items: [{ to: "/admin/connectors", label: "Connectors", icon: Plug, minRole: "admin" }],
+  },
+  {
     section: "Administration",
     items: [
       { to: "/admin/ticket-types", label: "Ticket types", icon: FileCog, minRole: "admin" },
@@ -60,7 +64,6 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { to: "/admin/categories", label: "Resolution categories", icon: CircleCheckBig, minRole: "admin" },
       { to: "/admin/sla", label: "SLA targets", icon: Timer, minRole: "admin" },
       { to: "/admin/users", label: "Users & teams", icon: Users, minRole: "admin" },
-      { to: "/admin/connectors", label: "Connectors", icon: Plug, minRole: "admin" },
       { to: "/admin/memory", label: "Memory", icon: Brain, minRole: "admin" },
     ],
   },

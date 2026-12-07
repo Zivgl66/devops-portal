@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.auth.deps import AdminDep, SessionDep
 from app.connectors import store
+from app.connectors.catalog import catalog
 from app.connectors.types import REGISTRY
 from app.models import Connector, ConnectorTest
 
@@ -57,6 +58,12 @@ async def _view(request: Request, session: SessionDep) -> list[ConnectorOut]:
             )
         )
     return out
+
+
+@router.get("/catalog")
+async def connector_catalog(_: AdminDep) -> list[dict[str, Any]]:
+    """Every integration grouped by category: built types and planned ones (see catalog.py)."""
+    return catalog()
 
 
 @router.get("/types")

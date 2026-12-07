@@ -43,3 +43,63 @@ export function formFields(schema: ConnectorType["schema"]): FormField[] {
     return { ...base, kind: "string" };
   });
 }
+
+// --- the catalog (api/app/connectors/catalog.py) --------------------------------------------
+
+export interface CatalogItem {
+  type: string;
+  label: string;
+  status: "built" | "settings" | "planned";
+  phase: number;
+  description: string;
+  read_tools: string[];
+  write_tools: string[];
+  config: string[];
+  secrets: string[];
+  notes: string[];
+  configurable: boolean;
+}
+
+export interface CatalogCategory {
+  key: string;
+  label: string;
+  items: CatalogItem[];
+}
+
+export interface GroupedItem extends CatalogItem {
+  connectors: ConnectorRow[];
+}
+
+/** The catalog with each type's configured connectors attached. Connectors whose type the
+ * catalog doesn't know (shouldn't happen) land in an "Other" group so nothing is hidden. */
+export function groupConnectors(
+  catalog: CatalogCategory[],
+  rows: ConnectorRow[],
+): { key: string; label: string; items: GroupedItem[] }[] {
+  const known = new Set(catalog.flatMap((c) => c.items.map((i) => i.type)));
+  const groups = catalog.map((c) => ({
+    key: c.key,
+    label: c.label,
+    items: c.items.map((i) => ({ ...i, connectors: rows.filter((r) => r.type === i.type) })),
+  }));
+  const strays = rows.filter((r) => !known.has(r.type));
+  if (strays.length) {
+    const types = [...new Set(strays.map((r) => r.type))];
+    groups.push({
+      key: "other",
+      label: "Other",
+      items: types.map((t) => ({
+        type: t, label: t, status: "built" as const, phase: 0, description: "", read_tools: [],
+        write_tools: [], config: [], secrets: [], notes: [], configurable: false,
+        connectors: strays.filter((r) => r.type === t),
+      })),
+    });
+  }
+  return groups;
+}
+
+export function statusLabel(item: Pick<CatalogItem, "status" | "phase">): string {
+  if (item.status === "planned") return `Planned (Phase ${item.phase})`;
+  if (item.status === "settings") return "Uses settings for now";
+  return "Available";
+}

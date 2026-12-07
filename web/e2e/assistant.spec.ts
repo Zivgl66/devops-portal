@@ -84,6 +84,12 @@ test("admins see connectors and can test them", async ({ page }) => {
   await expect(page.getByTestId("test-llm")).toContainText("Connection OK", { timeout: 20_000 });
   // no Edit/Delete for a Git-managed connector
   await expect(list.getByRole("button", { name: "Edit" })).toHaveCount(0);
+  // the whole map is visible, grouped by kind; planned types are disabled cards
+  const source = page.getByTestId("category-source_control");
+  await expect(source.getByRole("heading", { name: "Source control" })).toBeVisible();
+  await expect(source.getByTestId("type-azure_devops")).toContainText("Planned (Phase 5)");
+  await expect(source.getByTestId("type-bitbucket")).toContainText("open_pr · write");
+  await expect(page.getByTestId("type-embeddings").getByRole("button", { name: /Add Embedding model/ })).toBeVisible();
 });
 
 test("a runbook added to memory is suggested to requesters", async ({ page }) => {

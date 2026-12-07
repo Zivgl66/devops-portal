@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { applyEvent, parseSse, worthLookingUp, type ChatMessage } from "./assistant";
-import { formFields } from "./connectors";
+import { formFields, groupConnectors, statusLabel, type CatalogCategory, type ConnectorRow } from "./connectors";
 
 describe("parseSse", () => {
   it("returns complete events and keeps the unfinished rest", () => {
@@ -62,5 +62,33 @@ describe("formFields", () => {
       ["verify_tls", "boolean", false],
     ]);
     expect(fields[0]).toMatchObject({ options: ["litellm", "anthropic"], help: "where" });
+  });
+});
+
+describe("groupConnectors", () => {
+  const catalog = [
+    { key: "ai", label: "AI", items: [
+      { type: "llm", label: "LLM gateway", status: "built", phase: 4, description: "", read_tools: [], write_tools: [], config: [], secrets: [], notes: [], configurable: true },
+      { type: "embeddings", label: "Embedding model", status: "built", phase: 4, description: "", read_tools: [], write_tools: [], config: [], secrets: [], notes: [], configurable: true },
+    ] },
+    { key: "source_control", label: "Source control", items: [
+      { type: "bitbucket", label: "Bitbucket", status: "planned", phase: 5, description: "", read_tools: [], write_tools: ["open_pr"], config: [], secrets: [], notes: [], configurable: false },
+    ] },
+  ] as CatalogCategory[];
+  const row = (name: string, type: string) =>
+    ({ name, type, source: "ui", enabled: true, in_use: false, config: {}, secrets: {}, error: null, last_test: null }) as ConnectorRow;
+
+  it("attaches connectors to their type and keeps planned types visible", () => {
+    const groups = groupConnectors(catalog, [row("llm", "llm"), row("gw2", "llm")]);
+    expect(groups.map((g) => g.key)).toEqual(["ai", "source_control"]);
+    expect(groups[0].items[0].connectors.map((c) => c.name)).toEqual(["llm", "gw2"]);
+    expect(groups[0].items[1].connectors).toEqual([]);
+    expect(groups[1].items[0]).toMatchObject({ type: "bitbucket", configurable: false, connectors: [] });
+    expect(statusLabel(groups[1].items[0])).toBe("Planned (Phase 5)");
+  });
+
+  it("never hides a connector of an unknown type", () => {
+    const groups = groupConnectors(catalog, [row("odd", "mystery")]);
+    expect(groups.at(-1)).toMatchObject({ key: "other", items: [{ type: "mystery" }] });
   });
 });

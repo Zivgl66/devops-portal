@@ -123,7 +123,8 @@ Kubernetes, non-secret values go in `values.yaml → config`, and secrets go in 
 bundle) and the `llm` / `embeddings` connectors; [docs/aws-setup.md](docs/aws-setup.md) walks
 through RDS, pgvector, RDS Proxy, the network path from on-prem, and Bedrock access.
 
-Integrations are **connectors** (see PLAN.md §2 "Connectors"): list them under
+Integrations are **connectors**: [docs/connectors.md](docs/connectors.md) lists every type, built
+and planned, by category (also shown on Admin → Connectors). See PLAN.md §2 "Connectors": list them under
 `values.yaml → connectors` (rendered into a ConfigMap, shown read-only in the UI, secrets through a
 `secretRef` to a Secret you create), or add them in **Admin → Connectors** (secrets encrypted with
 `PORTAL_CONNECTORS_ENCRYPTION_KEY`). Only the `llm` type exists so far; Jira and email still use

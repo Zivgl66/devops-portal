@@ -138,6 +138,10 @@ syncs every few minutes. Pasting an existing Jira key to link it also works. →
 
 ### Connectors (integrations as configuration)
 
+**The full list of connector types, built and planned, is in [docs/connectors.md](docs/connectors.md)**
+(the same catalog drives Admin → Connectors, grouped by category, with planned types shown as
+disabled "Planned (Phase N)" cards).
+
 Integrations aren't hard-coded settings: each is a **connector** of a registered **type**
 (`api/app/connectors/`). A type declares a pydantic config schema, which fields are secrets, whether
 it can write anything (`writes`), and a `test()` health check; the admin UI builds its form from
@@ -169,8 +173,12 @@ spec:
   search falls back to Postgres full-text search. **Next:** `jira` and `email` (SMTP/SES) move here from their `PORTAL_*` settings; the
   Phase 5 read-only adapters (`kubernetes`, `argocd`, `jenkins`, `prometheus`, `loki`,
   `elasticsearch`, `cloudwatch`, `aws`, `nexus_iq`) are added as connector types.
-- **Write-capable types (Phase 5):** `bitbucket` (Cloud or Data Center: open question 13; app password
-  or token), `azure_devops` (organization + project; PAT or service principal), and `jenkins` gains
+- **Write-capable types (Phase 5):** `bitbucket`: **self-hosted Data Center first** (REST 1.0, an
+  HTTP access token or a service account's PAT, `PROJECT/repo` slugs), Cloud later; `azure_devops`:
+  **both Azure DevOps Services and on-prem Azure DevOps Server / TFS**: a collection URL (e.g.
+  `https://tfs.example/tfs/DefaultCollection` or `https://dev.azure.com/<org>`), project, a PAT,
+  and an `api_version` setting because older TFS versions only accept older REST API versions; and
+  `jenkins` gains
   write tools (trigger a job with parameters, per-job allowlist). Each type declares its **read and
   write tools**; write tools are off unless enabled in the connector's config, which also holds
   the allowlists and the `approvalMode` settings (§4). The Connectors page shows the effective mode
@@ -475,8 +483,8 @@ before submit for duplicates.
 | Phase 2 | **SES**: region, verified sender (domain or address), IAM credentials. Out of the SES sandbox for production |
 | Phase 2 | **Jira**: Cloud or Data Center, URL, service-account token, project keys |
 | Phase 5 | Read-only access per system: kubeconfig/SA per cluster, Argo CD token, Jenkins token, Prometheus/Loki/ES endpoints + creds, AWS read-only role, and network reach from the portal's namespace to all of them |
-| Phase 5 | **Bitbucket**: Cloud or Data Center and its URL; a service account with an app password / HTTP access token that can create branches and PRs on the in-scope repos |
-| Phase 5 | **Azure DevOps**: organization and project(s); a PAT or service principal with Code (read & write) and pull request scope |
+| Phase 5 | **Bitbucket Data Center**: its URL and version; an HTTP access token (project/repo scoped) or a service account PAT that can create branches and PRs on the in-scope repos |
+| Phase 5 | **Azure DevOps Server / TFS** (or Services): the collection URL, the server version, project(s), and a PAT with Code (read & write) and pull request scope |
 | Phase 5 | **Jenkins** (write): a user/token with Build permission on the allowlisted jobs only; which jobs and parameters are allowed |
 | Phase 5 | **Nexus IQ**: server URL and version, a read-only user token, how Nexus IQ application IDs map to services, a redacted sample report, who owns the base images, and the cyber security contact per project |
 
@@ -503,9 +511,12 @@ before submit for duplicates.
 12. **Connectors as a real CRD**: the documents are already `kind: Connector` objects. Keep them
     in the chart's ConfigMap (default), or install a CRD plus an operator/controller that the
     portal watches, so they can be managed with kubectl and Argo CD like any other object?
-13. **Bitbucket**: Cloud or Data Center?
+13. **Bitbucket**: self-hosted, probably **Data Center** (the plan assumes it; confirm and give the
+    version).
 14. **Write-action scope**: which repos and Jenkins jobs are allowlisted at first, and should any
     start in `auto` mode?
+15. **TFS / Azure DevOps Server**: which version (it decides the REST `api_version`), and is PAT
+    auth enabled, or does it need NTLM/Kerberos?
 
 ## 8. Main risks
 

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { GitBranch, Plug, PlugZap, Plus } from "lucide-react";
+import { GitBranch, PlugZap, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { useApi } from "../../auth/useMe";
@@ -8,7 +8,6 @@ import {
   Button,
   Card,
   Dialog,
-  EmptyState,
   ErrorBanner,
   Field,
   Input,
@@ -19,6 +18,11 @@ import {
 import { ApiError, jsonBody } from "../../lib/api";
 import {
   formFields,
+  groupConnectors,
+  statusLabel,
+  type CatalogCategory,
+  type CatalogItem,
+  type GroupedItem,
   type ConnectorRow,
   type ConnectorType,
   type FormField,
@@ -39,7 +43,12 @@ export function ConnectorsPage() {
     queryFn: () => api<ConnectorType[]>("/api/admin/connectors/types"),
     staleTime: Infinity,
   });
-  const [editing, setEditing] = useState<{ row: ConnectorRow | null } | null>(null);
+  const catalog = useQuery({
+    queryKey: ["connector-catalog"],
+    queryFn: () => api<CatalogCategory[]>("/api/admin/connectors/catalog"),
+    staleTime: Infinity,
+  });
+  const [editing, setEditing] = useState<{ row: ConnectorRow | null; type?: string } | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
 
   const set = (rows: ConnectorRow[]) => queryClient.setQueryData(["connectors"], rows);
@@ -60,102 +69,64 @@ export function ConnectorsPage() {
   }
 
   const typeOf = (name: string) => types.data?.find((t) => t.type === name);
+  const groups = catalog.data && list.data ? groupConnectors(catalog.data, list.data) : null;
+  const error = list.error ?? catalog.error;
 
   return (
     <>
       <PageHeader
         title="Connectors"
-        subtitle="Integrations the portal talks to. Connectors from the Helm chart are managed in Git and read-only here; secrets are never shown."
-        actions={
-          <Button onClick={() => setEditing({ row: null })} disabled={!types.data}>
-            <Plus className="size-4" aria-hidden /> Add connector
-          </Button>
-        }
+        subtitle="Every integration the portal talks to, grouped by kind. Connectors from the Helm chart are managed in Git and read-only here; secrets are never shown. Planned ones show what's coming."
       />
-      {list.isError && <ErrorBanner>{list.error.message}</ErrorBanner>}
-      {list.isPending ? (
+      {error && <ErrorBanner>{error.message}</ErrorBanner>}
+      {!groups ? (
         <Spinner />
-      ) : list.data && list.data.length === 0 ? (
-        <Card>
-          <EmptyState icon={Plug} title="No connectors yet">
-            Add one here, or list them under <code>connectors</code> in the Helm values.
-          </EmptyState>
-        </Card>
       ) : (
-        <div className="space-y-4" data-testid="connectors">
-          {list.data?.map((c) => {
-            const kind = typeOf(c.type);
-            const source = SOURCE[c.source];
-            return (
-              <Card key={c.name} className="p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-mono text-sm font-semibold text-slate-900">{c.name}</h2>
-                      <span className="text-sm text-slate-500">{kind?.label ?? c.type}</span>
-                      <Badge tone={source.tone}>
-                        {c.source === "git" && <GitBranch className="size-3" aria-hidden />}
-                        {source.label}
-                      </Badge>
-                      {c.in_use && <Badge tone="emerald">In use</Badge>}
-                      {!c.enabled && <Badge>Disabled</Badge>}
-                      {kind && !kind.writes && <Badge tone="sky">Read-only</Badge>}
+        <div className="space-y-8" data-testid="connectors">
+          {groups.map((group) => (
+            <section key={group.key} aria-labelledby={`cat-${group.key}`} data-testid={`category-${group.key}`}>
+              <h2 id={`cat-${group.key}`} className="mb-3 text-sm font-semibold tracking-wide text-slate-500 uppercase">
+                {group.label}
+              </h2>
+              <div className="space-y-3">
+                {group.items.map((item) =>
+                  item.configurable ? (
+                    <div key={item.type} className="space-y-3">
+                      {item.connectors.map((c) => (
+                        <ConnectorCard
+                          key={c.name}
+                          c={c}
+                          kind={typeOf(c.type)}
+                          testing={testing === c.name}
+                          onTest={() => void test(c.name)}
+                          onEdit={() => setEditing({ row: c })}
+                          onRemove={() => void remove(c.name)}
+                        />
+                      ))}
+                      <AvailableCard
+                        item={item}
+                        configured={item.connectors.length > 0}
+                        onAdd={() => setEditing({ row: null, type: item.type })}
+                      />
                     </div>
-                    {kind && <p className="mt-1 text-sm text-slate-600">{kind.description}</p>}
-                  </div>
-                  <div className="flex gap-2">
-                    <Button variant="secondary" size="sm" busy={testing === c.name} onClick={() => void test(c.name)}>
-                      <PlugZap className="size-3.5" aria-hidden /> Test connection
-                    </Button>
-                    {c.source === "ui" && (
-                      <>
-                        <Button variant="secondary" size="sm" onClick={() => setEditing({ row: c })}>
-                          Edit
-                        </Button>
-                        <Button variant="ghost" size="sm" onClick={() => void remove(c.name)}>
-                          Delete
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </div>
-                {c.error && (
-                  <div className="mt-3">
-                    <ErrorBanner>{c.error}</ErrorBanner>
-                  </div>
+                  ) : item.connectors.length > 0 ? (
+                    item.connectors.map((c) => (
+                      <ConnectorCard key={c.name} c={c} kind={typeOf(c.type)} testing={testing === c.name}
+                        onTest={() => void test(c.name)} onEdit={() => setEditing({ row: c })} onRemove={() => void remove(c.name)} />
+                    ))
+                  ) : (
+                    <PlannedCard key={item.type} item={item} />
+                  ),
                 )}
-                {!c.error && (
-                  <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
-                    {Object.entries(c.config).map(([key, value]) => (
-                      <div key={key} className="min-w-0">
-                        <dt className="text-xs text-slate-500">{key}</dt>
-                        <dd className="truncate text-slate-800">{value === "" ? "—" : String(value)}</dd>
-                      </div>
-                    ))}
-                    {Object.entries(c.secrets).map(([key, isSet]) => (
-                      <div key={key}>
-                        <dt className="text-xs text-slate-500">{key} (secret)</dt>
-                        <dd className={isSet ? "text-slate-800" : "text-rose-700"}>{isSet ? "Set" : "Not set"}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-                {c.last_test && (
-                  <p
-                    className={`mt-3 text-xs ${c.last_test.ok ? "text-emerald-700" : "text-rose-700"}`}
-                    data-testid={`test-${c.name}`}
-                  >
-                    {c.last_test.ok ? "Connection OK" : "Connection failed"}: {c.last_test.message}
-                  </p>
-                )}
-              </Card>
-            );
-          })}
+              </div>
+            </section>
+          ))}
         </div>
       )}
       {editing && types.data && (
         <ConnectorDialog
           row={editing.row}
+          initialType={editing.type}
           types={types.data}
           onClose={() => setEditing(null)}
           onSaved={(rows) => {
@@ -168,19 +139,161 @@ export function ConnectorsPage() {
   );
 }
 
+function ToolChips({ item }: { item: CatalogItem }) {
+  if (!item.read_tools.length && !item.write_tools.length) return null;
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {item.read_tools.map((t) => (
+        <Badge key={t} tone="sky">{t}</Badge>
+      ))}
+      {item.write_tools.map((t) => (
+        <Badge key={t} tone="orange" className="gap-1">
+          {t} · write
+        </Badge>
+      ))}
+    </div>
+  );
+}
+
+/** A type you can configure: "Add" (or "Add another" when one exists). */
+function AvailableCard({ item, configured, onAdd }: { item: GroupedItem; configured: boolean; onAdd: () => void }) {
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-300 bg-white/60 px-5 py-3"
+      data-testid={`type-${item.type}`}
+    >
+      <div className="min-w-0">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium text-slate-900">{item.label}</span>
+          {!configured && <Badge>Not configured</Badge>}
+        </div>
+        {!configured && <p className="mt-0.5 text-xs text-slate-500">{item.description}</p>}
+      </div>
+      <Button variant="secondary" size="sm" onClick={onAdd}>
+        <Plus className="size-3.5" aria-hidden /> {configured ? "Add another" : `Add ${item.label}`}
+      </Button>
+    </div>
+  );
+}
+
+/** A type that isn't configurable yet: planned, or still on PORTAL_* settings. */
+function PlannedCard({ item }: { item: CatalogItem }) {
+  return (
+    <div
+      className="rounded-xl bg-slate-50 px-5 py-4 opacity-80 ring-1 ring-slate-200"
+      aria-disabled="true"
+      data-testid={`type-${item.type}`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-slate-700">{item.label}</span>
+        <Badge tone={item.status === "settings" ? "amber" : "slate"}>{statusLabel(item)}</Badge>
+      </div>
+      <p className="mt-1 text-sm text-slate-500">{item.description}</p>
+      <ToolChips item={item} />
+      {item.notes.map((n) => (
+        <p key={n} className="mt-1 text-xs text-slate-500">{n}</p>
+      ))}
+    </div>
+  );
+}
+
+function ConnectorCard({
+  c,
+  kind,
+  testing,
+  onTest,
+  onEdit,
+  onRemove,
+}: {
+  c: ConnectorRow;
+  kind?: ConnectorType;
+  testing: boolean;
+  onTest: () => void;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  const source = SOURCE[c.source];
+  return (
+    <Card className="p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-mono text-sm font-semibold text-slate-900">{c.name}</h3>
+            <span className="text-sm text-slate-500">{kind?.label ?? c.type}</span>
+            <Badge tone={source.tone}>
+              {c.source === "git" && <GitBranch className="size-3" aria-hidden />}
+              {source.label}
+            </Badge>
+            {c.in_use && <Badge tone="emerald">In use</Badge>}
+            {!c.enabled && <Badge>Disabled</Badge>}
+            {kind && !kind.writes && <Badge tone="sky">Read-only</Badge>}
+          </div>
+          {kind && <p className="mt-1 text-sm text-slate-600">{kind.description}</p>}
+        </div>
+        <div className="flex gap-2">
+          <Button variant="secondary" size="sm" busy={testing} onClick={onTest}>
+            <PlugZap className="size-3.5" aria-hidden /> Test connection
+          </Button>
+          {c.source === "ui" && (
+            <>
+              <Button variant="secondary" size="sm" onClick={onEdit}>
+                Edit
+              </Button>
+              <Button variant="ghost" size="sm" onClick={onRemove}>
+                Delete
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+      {c.error && (
+        <div className="mt-3">
+          <ErrorBanner>{c.error}</ErrorBanner>
+        </div>
+      )}
+      {!c.error && (
+        <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          {Object.entries(c.config).map(([key, value]) => (
+            <div key={key} className="min-w-0">
+              <dt className="text-xs text-slate-500">{key}</dt>
+              <dd className="truncate text-slate-800">{value === "" ? "—" : String(value)}</dd>
+            </div>
+          ))}
+          {Object.entries(c.secrets).map(([key, isSet]) => (
+            <div key={key}>
+              <dt className="text-xs text-slate-500">{key} (secret)</dt>
+              <dd className={isSet ? "text-slate-800" : "text-slate-400"}>{isSet ? "Set" : "Not set"}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {c.last_test && (
+        <p
+          className={`mt-3 text-xs ${c.last_test.ok ? "text-emerald-700" : "text-rose-700"}`}
+          data-testid={`test-${c.name}`}
+        >
+          {c.last_test.ok ? "Connection OK" : "Connection failed"}: {c.last_test.message}
+        </p>
+      )}
+    </Card>
+  );
+}
+
 function ConnectorDialog({
   row,
+  initialType,
   types,
   onClose,
   onSaved,
 }: {
   row: ConnectorRow | null;
+  initialType?: string;
   types: ConnectorType[];
   onClose: () => void;
   onSaved: (rows: ConnectorRow[]) => void;
 }) {
   const api = useApi();
-  const [typeName, setTypeName] = useState(row?.type ?? types[0].type);
+  const [typeName, setTypeName] = useState(row?.type ?? initialType ?? types[0].type);
   const kind = types.find((t) => t.type === typeName)!;
   const fields = formFields(kind.schema);
   const [name, setName] = useState(row?.name ?? typeName);
