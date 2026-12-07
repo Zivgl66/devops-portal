@@ -118,8 +118,14 @@ Every API setting is a `PORTAL_*` environment variable. See [.env.example](.env.
 Kubernetes, non-secret values go in `values.yaml → config`, and secrets go in the Secret named by
 `existingSecret`.
 
+**Production database and models:** AWS RDS for PostgreSQL (with pgvector) and Bedrock. Set
+`database.*` in the Helm values (host, user, password Secret, `verify-full` TLS with the RDS CA
+bundle) and the `llm` / `embeddings` connectors; [docs/aws-setup.md](docs/aws-setup.md) walks
+through RDS, pgvector, RDS Proxy, the network path from on-prem, and Bedrock access.
+
 Integrations are **connectors** (see PLAN.md §2 "Connectors"): list them under
 `values.yaml → connectors` (rendered into a ConfigMap, shown read-only in the UI, secrets through a
 `secretRef` to a Secret you create), or add them in **Admin → Connectors** (secrets encrypted with
 `PORTAL_CONNECTORS_ENCRYPTION_KEY`). Only the `llm` type exists so far; Jira and email still use
-their `PORTAL_*` settings.
+their `PORTAL_*` settings. The types so far are `llm` and `embeddings`. Admin → Memory adds
+runbooks, docs and service notes to what the assistant knows, next to the reviewed ticket fixes.

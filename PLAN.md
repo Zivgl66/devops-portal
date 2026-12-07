@@ -19,7 +19,8 @@ and a read-only diagnosis agent investigates new tickets and proposes a fix for 
 | Users | Internal teams, **single Entra tenant** |
 | System of record | **The portal owns tickets** (own DB). A Contributor can push a ticket to **Jira** (optional) |
 | Stack | **FastAPI (Python) + React/TypeScript (Vite) + Postgres** (+ pgvector) |
-| Hosting | **Kubernetes, on-prem**, Helm chart. AWS for managed services (Bedrock, SES) |
+| Hosting | **Kubernetes, on-prem**, Helm chart. AWS for managed services (RDS, Bedrock, SES) |
+| Database | **AWS RDS for PostgreSQL 16** for everything: app data **and** the assistant's memory (**pgvector**, HNSW). Reached from on-prem over VPN/Direct Connect; TLS `verify-full`. Local dev: a pgvector Postgres container/pod. See `docs/aws-setup.md` |
 | Roles | **Entra App Roles**: `Admin`, `Contributor` (DevOps team). Anyone else who signs in is a `User` (client) |
 | Forms | **Admin form builder**: ticket types and their fields are edited in the UI and versioned |
 | Visibility | A User sees **their own tickets and their team's** |
@@ -28,8 +29,9 @@ and a read-only diagnosis agent investigates new tickets and proposes a fix for 
 | SLA | **P1–P4 with response and resolution timers**, breach warnings, compliance on the dashboard |
 | Assignment | **Admin/lead assigns** + **self-assign ("Take it")** |
 | Ticket view | Public comment thread, internal notes, attachments, watchers/CC, Jira link |
-| LLM | **Existing LiteLLM proxy → Bedrock (Claude)**. Can be switched to the Anthropic API or Bedrock directly by config |
-| Bot knowledge | **Past resolved tickets** (RAG over pgvector) |
+| LLM | **Bedrock (Claude), most likely through the LiteLLM proxy**; direct Bedrock is the alternative (an `llm` connector setting, AWS keys from a Secret or IAM Roles Anywhere). The Anthropic API also works |
+| Embeddings | **Bedrock Titan Text Embeddings V2** (1024 dims), via LiteLLM or directly: an `embeddings` connector, configured separately from the chat model |
+| Bot knowledge | **Memory**: reviewed summaries of resolved tickets, plus runbooks, docs and service notes admins add (RAG over pgvector) |
 | Bot placement | **While filling the ticket form** (before submit) + **floating chat icon** on every page |
 | Agent | **Diagnose + propose only.** Read-only tools, never changes anything |
 | Agent reads | Kubernetes (on-prem clusters), **Jenkins + Argo CD**, **Prometheus/Grafana/Loki, Elastic/OpenSearch, CloudWatch**, AWS resources (read-only) |
@@ -161,8 +163,10 @@ spec:
   Secret in `secretRef` (mounted at `/etc/portal/secrets/<name>/<key>`); UI connectors' secrets are
   encrypted with a Fernet key from the existing Secret (`PORTAL_CONNECTORS_ENCRYPTION_KEY`). The API
   only ever says whether a secret is set.
-- **Types today:** `llm` (LiteLLM proxy / Anthropic / Bedrock, model aliases per feature, embeddings
-  alias). **Next:** `jira` and `email` (SMTP/SES) move here from their `PORTAL_*` settings; the
+- **Types today:** `llm` (LiteLLM proxy / Anthropic / Bedrock, model aliases per feature) and
+  `embeddings` (LiteLLM / Bedrock / OpenAI-compatible; model, dimension, batch size). Without an
+  `embeddings` connector the `llm` connector's `embedding_model` is used; without either, memory
+  search falls back to Postgres full-text search. **Next:** `jira` and `email` (SMTP/SES) move here from their `PORTAL_*` settings; the
   Phase 5 read-only adapters (`kubernetes`, `argocd`, `jenkins`, `prometheus`, `loki`,
   `elasticsearch`, `cloudwatch`, `aws`, `nexus_iq`) are added as connector types.
 
@@ -376,10 +380,14 @@ unit tests.
     again unless the summary was already approved.
   - **Backfill** is a script (`scripts/kb_backfill.py [--approve]`), not an automatic job, so
     history doesn't silently spend tokens. The demo data was backfilled with `--approve`.
-  - The **embedding column has no fixed dimension**: rows store which model embedded them, only
-    same-model vectors are compared, and the worker re-embeds when the model changes. No HNSW
-    index yet (exact search is fine at this size; add one with a fixed dimension when it grows).
-    Without an embedding model, lookups fall back to Postgres full-text search.
+  - The **embedding column has no fixed dimension**: rows store the model and dimension that
+    embedded them, only matching vectors are compared, and the worker re-embeds when either
+    changes. Each (model, dimension) gets a partial **HNSW** index (cosine) on
+    `embedding::vector(n)`, built the first time that model embeds. Without an embedding model,
+    lookups fall back to Postgres full-text search.
+  - Later on the `rds-bedrock` branch: the knowledge base became **memory** (`source`: ticket_fix,
+    runbook, doc, service_note, manual; Admin → Memory), embeddings got their own connector type,
+    and the database settings and chart gained RDS support (`docs/aws-setup.md`).
   - **Refusals**: the portal retries once on `fallback_model` (client-side, so it works through any
     proxy) and otherwise answers "I can't help with that here, please open a ticket".
   - The pre-submit lookup is retrieval only (no generation); the chat generates from the top
@@ -417,6 +425,8 @@ write-capable runbooks with approval, client-side "similar tickets" before submi
 |---|---|
 | Phase 0 | Entra **app registration** (I'll write the guide). Tenant admin consent if we read `department` via Graph. Which groups map to Admin/Contributor |
 | Phase 0 | **LiteLLM**: proxy URL, a virtual key, the Claude model alias(es) and an embeddings alias on Bedrock |
+| Production | **RDS**: the endpoint (and the instance endpoint if you put RDS Proxy in front), PostgreSQL version (16 recommended), the database name, an app user + password (in a Secret), and either a user with `rds_superuser` to run `CREATE EXTENSION vector` once or the extension pre-created; the RDS CA bundle (`global-bundle.pem`) in a ConfigMap; the **network path** from the on-prem cluster to the VPC (VPN/Direct Connect, security group for 5432, private DNS) |
+| Production | **Bedrock**: the region; model access for **Claude Opus 5.5** (+ the fallback model) and **Titan Text Embeddings V2**; the LiteLLM aliases for both, or for direct Bedrock the AWS credentials approach (IAM Roles Anywhere, or access keys in a Secret) with `bedrock:InvokeModel*` on those models |
 | Phase 1 | Attachment storage: S3 bucket + creds, or in-cluster MinIO |
 | Phase 2 | **SES**: region, verified sender (domain or address), IAM credentials. Out of the SES sandbox for production |
 | Phase 2 | **Jira**: Cloud or Data Center, URL, service-account token, project keys |
