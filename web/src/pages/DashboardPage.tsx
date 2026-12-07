@@ -26,7 +26,6 @@ import {
   PageHeader,
   PriorityBadge,
   Select,
-  Spinner,
   StatusBadge,
   Tabs,
 } from "../components/ui";
@@ -524,10 +523,12 @@ function SectionTitle({ children }: { children: ReactNode }) {
   );
 }
 
+/** A chart-sized placeholder: the card keeps its height, so nothing jumps when data arrives. */
 function Loading() {
   return (
-    <div className="p-5">
-      <Spinner />
+    <div className="space-y-3 p-4" role="status" aria-label="Loading">
+      <div className="skeleton h-4 w-1/3" />
+      <div className="skeleton h-44 w-full" />
     </div>
   );
 }

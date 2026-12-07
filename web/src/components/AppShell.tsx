@@ -200,15 +200,16 @@ function Sidebar({ onNavigate, showBell = true }: { onNavigate?: () => void; sho
               >
                 <GroupIcon className="size-4 shrink-0" aria-hidden />
                 <span className="flex-1 text-left">{entry.label}</span>
-                <ChevronDown className={cn("size-4 transition-transform", !open && "-rotate-90")} aria-hidden />
+                <ChevronDown className={cn("size-4 transition-transform duration-200", !open && "-rotate-90")} aria-hidden />
               </button>
-              {open && (
+              {/* always rendered so it can animate; inert (not focusable) while collapsed */}
+              <div className="nav-collapse" data-open={open} inert={!open}>
                 <div className="space-y-0.5">
                   {visible.map((item) => (
                     <NavRow key={item.to} item={item} count={countFor(item)} onNavigate={onNavigate} indent />
                   ))}
                 </div>
-              )}
+              </div>
             </div>
           );
         })}
@@ -261,13 +262,14 @@ function Sidebar({ onNavigate, showBell = true }: { onNavigate?: () => void; sho
 
 export function AppShell() {
   const [open, setOpen] = useState(false);
+  const location = useLocation();
   useNotificationStream();
 
   return (
     <div className="flex min-h-full">
       {/* desktop sidebar */}
       <aside className="hidden w-64 shrink-0 border-r border-slate-200 md:block">
-        <div className="sticky top-0 h-screen">
+        <div className="sticky top-0 z-20 h-screen">
           <Sidebar />
         </div>
       </aside>
@@ -275,8 +277,8 @@ export function AppShell() {
       {/* mobile drawer */}
       {open && (
         <div className="fixed inset-0 z-40 md:hidden">
-          <div className="absolute inset-0 bg-black/60" onClick={() => setOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 w-72 bg-white shadow-xl">
+          <div className="animate-fade-in absolute inset-0 bg-black/60" onClick={() => setOpen(false)} />
+          <aside className="animate-slide-in-left absolute inset-y-0 left-0 w-72 bg-white shadow-xl">
             <button
               type="button"
               onClick={() => setOpen(false)}
@@ -305,7 +307,10 @@ export function AppShell() {
           <NotificationBell align="right" />
         </header>
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-10">
-          <Outlet />
+          {/* keyed on the path: each section fades in; the sidebar and chat stay put */}
+          <div key={location.pathname} className="animate-page-in">
+            <Outlet />
+          </div>
         </main>
         <ChatWidget />
       </div>

@@ -593,3 +593,23 @@ export function DataTable({
 export function KeyText({ children, className }: { children: ReactNode; className?: string }) {
   return <span className={cn("font-mono text-[13px] font-semibold text-slate-900", className)}>{children}</span>;
 }
+
+/** Shimmering rows the size of a DataTable while a list loads (no layout jump). */
+export function TableSkeleton({ rows = 6, columns = 5 }: { rows?: number; columns?: number }) {
+  return (
+    <div className="overflow-hidden rounded-xl bg-white ring-1 ring-slate-200" role="status" aria-label="Loading">
+      <div className="flex gap-6 border-b border-slate-200 px-4 py-3">
+        {Array.from({ length: columns }, (_, i) => (
+          <div key={i} className="skeleton h-3 flex-1" />
+        ))}
+      </div>
+      {Array.from({ length: rows }, (_, r) => (
+        <div key={r} className="flex items-center gap-6 border-b border-slate-200 px-4 py-6 last:border-b-0">
+          {Array.from({ length: columns }, (_, i) => (
+            <div key={i} className="skeleton h-3.5 flex-1" style={{ maxWidth: i === 1 ? "none" : "9rem" }} />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
