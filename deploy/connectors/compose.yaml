@@ -116,3 +116,16 @@ spec:
   secretRef:
     name: fake-ops
     keys: { access_key_id: user, secret_access_key: token }
+---
+# Nexus IQ for the agent's CVE triage: scripts/fake_ops.py (application checkout-api).
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: nexus-iq
+spec:
+  type: nexus_iq
+  config:
+    base_url: http://fake-ops:8080/nexus_iq
+  secretRef:
+    name: fake-ops
+    keys: { user: user, password: token }

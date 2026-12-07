@@ -101,6 +101,13 @@ connectors:
     secretRef:
       name: fake-ops
       keys: { access_key_id: user, secret_access_key: token }
+  - name: nexus-iq
+    type: nexus_iq
+    config:
+      base_url: http://fake-ops:8080/nexus_iq
+    secretRef:
+      name: fake-ops
+      keys: { user: user, password: token }
 
 agent:
   kubernetes:

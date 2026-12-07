@@ -501,3 +501,75 @@ async def test_aws_connection_tests(monkeypatch):
     kt = REGISTRY["cloudwatch"]
     result = await kt.test(make_settings(), kt.config_model.model_validate(CW), {})
     assert result.ok and "1 of the first 2 log groups" in result.message
+
+
+# --- Nexus IQ -----------------------------------------------------------------------------------
+
+IQ = {"base_url": f"{OPS}/nexus_iq"}
+IQ_SECRETS = {"user": "tokenuser", "password": "REDACTED"}
+
+
+async def test_nexus_iq_triage():
+    infra = {"nexus_iq": {"application": "checkout-api"}}
+    out = await call(tool_ctx("nexus_iq", IQ, IQ_SECRETS, infra), "nexus_iq_report", {})
+    import json
+
+    data = json.loads(out)
+    assert data["stage"] == "build" and data["report"].endswith("/report/9f8e7d6c5b4a")
+    assert data["counts"] == {"critical": 3, "severe": 1, "moderate": 0}
+    assert data["by_owner"] == {"developer": 2, "devops": 1, "security": 1}
+    by_component = {f["component"].split(" ")[0]: f for f in data["findings"]}
+    log4j = by_component["org.apache.logging.log4j"]
+    assert log4j["cve"] == "CVE-2021-44228, CVE-2021-45046" and log4j["threat"] == 10
+    assert log4j["owner"] == "developer" and log4j["fix_version"] == "2.17.1"
+    assert "parent dependency" in log4j["action"]
+    assert by_component["openssl"]["owner"] == "devops"
+    assert by_component["left-padder"]["owner"] == "security"
+    assert by_component["left-padder"]["cve"] == "sonatype-2022-4521"
+    assert by_component["com.fasterxml.jackson.core"]["fix_version"] == "2.12.6.1"
+    assert "netty" not in out and "commons-text" not in out  # waived / below min_threat
+
+    # a report link from a Jenkins console works without a mapping; min_threat can widen
+    out = await call(tool_ctx("nexus_iq", IQ, IQ_SECRETS), "nexus_iq_report", {
+        "report_url": "https://iq.example/ui/links/application/checkout-api/report/9f8e7d6c5b4a",
+        "min_threat": 4})  # fmt: skip
+    assert "commons-text" in out and '"owner": "developer"' in out
+
+    for args, msg in (({"application": "billing-ledger"}, "no policy report yet"),
+                      ({"application": "nope"}, "no application 'nope'"),
+                      ({"stage": "prod"}, "stage must be one of")):  # fmt: skip
+        with pytest.raises(ToolError, match=msg):
+            await call(tool_ctx("nexus_iq", IQ, IQ_SECRETS, infra), "nexus_iq_report", args)
+    with pytest.raises(ToolError, match="allowlist"):
+        await call(tool_ctx("nexus_iq", {**IQ, "applications": ["billing-*"]}, IQ_SECRETS, infra),
+                   "nexus_iq_report", {})  # fmt: skip
+
+
+async def test_nexus_iq_in_a_cve_run(env, db):
+    """A CVE ticket: Jenkins shows the failing policy stage and the report link, Nexus IQ says
+    who fixes what."""
+    actors, app = env
+    await add_connector(actors, "jenkins", JENKINS, JENKINS_SECRETS)
+    await add_connector(actors, "nexus_iq", IQ, IQ_SECRETS, name="nexus-iq")
+    key = await mapped_ticket(actors, {"jenkins": {"job": "shop/checkout-api/main"},
+                                       "nexus_iq": {"application": "checkout-api"}},
+                              title="Nexus IQ blocks checkout-api: critical CVE")  # fmt: skip
+    result = await run(app, db, actors, key)
+    assert [s["tool"] for s in result["steps"] if s["kind"] == "tool_call"][-3:] == [
+        "jenkins_build",
+        "jenkins_console_tail",
+        "nexus_iq_report",
+    ]
+    assert "- CVE-2021-44228, CVE-2021-45046: developer" in result["result"]
+    assert "- CVE-2023-0286: devops" in result["result"]
+
+
+@pytest.mark.parametrize(
+    ("config", "password", "ok", "text"),
+    [(IQ, "p", True, "Nexus IQ: 2 of 2 applications allowed"),
+     ({**IQ, "applications": ["checkout-*"]}, "p", True, "1 of 2"),
+     (IQ, "forbidden", False, "not allowed (403)")],
+)  # fmt: skip
+async def test_nexus_iq_connection_test(config, password, ok, text):
+    result = await check("nexus_iq", config, {"user": "u", "password": password})
+    assert result[0] is ok and text in result[1]

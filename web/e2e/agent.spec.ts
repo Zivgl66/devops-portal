@@ -105,3 +105,35 @@ test("the kill switch stops new runs", async ({ page, request }) => {
     await ada.put("/api/admin/agent", { enabled: true }); // never leave the stack switched off
   }
 });
+
+test("a CVE ticket is triaged with Jenkins and Nexus IQ", async ({ page, request }) => {
+  const tag = Date.now().toString(36);
+  const ada = await apiAs(request, "admin");
+  await ada.put("/api/admin/agent", { enabled: true });
+  const service = await ada.post("/api/admin/services", {
+    name: `checkout-api cve ${tag}`,
+    infra: { jenkins: { job: "shop/checkout-api/main" }, nexus_iq: { application: "checkout-api" } },
+  });
+  const uma = await apiAs(request, "user");
+  const ticket = await uma.post("/api/tickets", {
+    type: "problem",
+    title: `Nexus IQ marks checkout-api unstable: critical CVE (${tag})`,
+    description: "The build is UNSTABLE on the Nexus IQ stage.",
+    priority: "P3",
+    service_id: service.id,
+    fields: { environment: "production", impact: "degraded" },
+  });
+
+  await signInAs(page, "Cole Contributor");
+  await page.goto(`/tickets/${ticket.key}`);
+  const card = page.getByTestId("diagnosis-card");
+  await card.getByRole("button", { name: "Run diagnosis" }).click();
+  await expect(card.getByText("Done")).toBeVisible({ timeout: 30_000 });
+  const steps = card.getByTestId("agent-steps");
+  await expect(steps.getByText("Read the Jenkins console")).toBeVisible();
+  await expect(steps.getByText("Read the Nexus IQ report")).toBeVisible();
+  const result = card.getByTestId("agent-result");
+  await expect(result).toContainText("CVE-2021-44228, CVE-2021-45046: developer");
+  await expect(result).toContainText("CVE-2023-0286: devops");
+  await expect(result).toContainText("sonatype-2022-4521: security");
+});

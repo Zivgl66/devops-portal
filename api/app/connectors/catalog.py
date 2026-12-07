@@ -251,13 +251,13 @@ CATALOG: list[Entry] = [
         "nexus_iq",
         "Sonatype Nexus IQ",
         "security",
-        "planned",
+        "built",
         5,
         "CVE triage: an application's latest policy violations and remediation versions, "
         "sorted into developer fix / DevOps base image / contact security.",
-        read_tools=("application", "report", "remediation"),
-        config=("base_url", "application id per service"),
-        secrets=("user_token",),
+        read_tools=("nexus_iq_report",),
+        config=("base_url", "verify_tls", "applications", "min_threat"),
+        secrets=("user", "password"),
     ),
 ]
 

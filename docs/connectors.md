@@ -36,7 +36,7 @@ possible). Set per connector, per action and per repo/job; the most specific set
 | Observability | `cloudwatch` | **built** | cloudwatch_logs_insights, cloudwatch_metric | – |
 | Platform | `kubernetes` | **built** | k8s_list_pods, k8s_pod_events, k8s_deployment_status, k8s_pod_logs | – |
 | Platform | `aws` | **built** | aws_describe | – |
-| Security | `nexus_iq` | planned (Phase 5) | application, report, remediation | – |
+| Security | `nexus_iq` | **built** | nexus_iq_report | – |
 
 ---
 
@@ -345,10 +345,26 @@ calls `sts:GetCallerIdentity`.
 
 ## Security
 
-### `nexus_iq`: Sonatype Nexus IQ (planned, Phase 5)
+### `nexus_iq`: Sonatype Nexus IQ (built)
 
-CVE triage (PLAN.md §4): reads an application's latest policy violations and the remediation
-versions, and sorts each CVE into developer fix / DevOps base image / no fix (contact security).
+CVE triage (PLAN.md §4). `nexus_iq_report` reads an application's latest policy report (release,
+then stage-release, then build; or a given stage, or the report a Jenkins console linked to),
+keeps the components whose non-waived violations reach `min_threat`, asks Nexus IQ for the
+version that fixes each (up to 10 lookups), and says who should act:
 
-- **Read:** `application`, `report`, `remediation` · **Config:** `base_url`, the Nexus IQ
-  application ID per service · **Secrets:** `user_token` (read-only)
+| Owner | When | What to do |
+| --- | --- | --- |
+| `developer` | an application dependency (maven, npm, pypi, nuget, go...) with a fixed version | upgrade it, or for a transitive one upgrade the parent / pin it |
+| `devops` | an OS package in the image (deb, rpm, apk) | move to a patched base image |
+| `security` | no fixed version exists | a risk decision: waiver or compensating control |
+
+| Config | Meaning |
+| --- | --- |
+| `base_url` | e.g. `https://iq.example` |
+| `verify_tls` | check the server certificate (default on) |
+| `applications` | glob allowlist of application public ids (default `*`) |
+| `min_threat` | lowest policy threat level to report (1-10, default 7) |
+
+**Secrets:** `user` and `password`: a user token (code and passcode) of an account that can view
+the applications' reports.
+**Map a service:** `application` = the Nexus IQ application public id.
