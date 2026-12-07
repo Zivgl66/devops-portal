@@ -1,0 +1,134 @@
+"""Connector types: what kinds of integration exist, what their config looks like, how to test them.
+
+A type declares a pydantic model for its non-secret config, the names of its secret fields,
+whether it can change anything outside the portal (`writes`), and an async `test()` health check.
+The admin UI renders its form from `config_model.model_json_schema()`.
+
+Only `llm` is implemented. Jira and email still read their PORTAL_* settings and move here next;
+the Phase 5 read-only adapters (kubernetes, argocd, jenkins, prometheus, loki, elasticsearch,
+cloudwatch, aws, nexus_iq) will be registered the same way.
+"""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.config import Settings
+
+
+@dataclass
+class CheckResult:
+    ok: bool
+    message: str
+
+
+class LlmConfig(BaseModel):
+    """How the portal reaches Claude and the embedding model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["litellm", "anthropic", "bedrock"] = Field(
+        "litellm", description="litellm = your LiteLLM proxy; anthropic / bedrock = direct"
+    )
+    base_url: str = Field("", description="The proxy's URL (litellm only)")
+    model: str = Field("claude-opus-5-5", description="Model or proxy alias for summaries")
+    chat_model: str = Field("", description="Alias for the chat widget; empty = the model above")
+    fallback_model: str = Field(
+        "claude-opus-4-8", description="Tried once when the model declines; empty = none"
+    )
+    effort: Literal["", "low", "medium", "high", "xhigh", "max"] = Field(
+        "low", description="output_config.effort; empty = the model's default"
+    )
+    embedding_model: str = Field(
+        "", description="Embeddings alias on the proxy; empty = full-text search"
+    )
+    aws_region: str = Field("us-east-1", description="Region (bedrock only)")
+
+
+@dataclass(frozen=True)
+class ConnectorType:
+    name: str
+    label: str
+    description: str
+    config_model: type[BaseModel]
+    secret_fields: tuple[str, ...]
+    writes: bool
+    test: Callable[[Settings, BaseModel, dict[str, str]], Awaitable[CheckResult]]
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "type": self.name,
+            "label": self.label,
+            "description": self.description,
+            "schema": self.config_model.model_json_schema(),
+            "secret_fields": list(self.secret_fields),
+            "writes": self.writes,
+        }
+
+
+def llm_settings(base: Settings, config: LlmConfig, secrets: dict[str, str]) -> Settings:
+    """The portal's settings with the LLM part taken from a connector."""
+    return base.model_copy(
+        update={
+            "llm_provider": config.provider,
+            "llm_base_url": config.base_url,
+            "llm_api_key": type(base.llm_api_key)(secrets.get("api_key", "")),
+            "llm_model": config.model,
+            "llm_chat_model": config.chat_model,
+            "llm_fallback_model": config.fallback_model,
+            "llm_effort": config.effort,
+            "llm_embedding_model": config.embedding_model,
+            "aws_region": config.aws_region,
+        }
+    )
+
+
+async def _test_llm(base: Settings, config: BaseModel, secrets: dict[str, str]) -> CheckResult:
+    from anthropic import APIError
+
+    from app.llm.client import EmbeddingError, make_embedder, make_llm_client
+
+    assert isinstance(config, LlmConfig)
+    settings = llm_settings(base, config, secrets)
+    if not settings.llm_configured:
+        return CheckResult(False, "base_url is required for the litellm provider")
+    client = make_llm_client(settings)
+    try:
+        msg = await client.with_options(max_retries=0, timeout=60).messages.create(
+            model=config.model,
+            max_tokens=2000,
+            messages=[{"role": "user", "content": "Reply with exactly the word: ok"}],
+        )
+    except APIError as exc:
+        return CheckResult(False, f"messages: {type(exc).__name__}: {exc}"[:500])
+    except Exception as exc:  # noqa: BLE001 - connection errors, bad URLs, ...
+        return CheckResult(False, f"messages: {type(exc).__name__}: {exc}"[:500])
+    parts = [f"messages ok ({msg.model}, stop={msg.stop_reason})"]
+    embedder = make_embedder(settings)
+    if embedder is not None:
+        try:
+            [vector] = await embedder.embed(["pod is crash looping after deploy"])
+            parts.append(f"embeddings ok ({len(vector)} dimensions)")
+        except EmbeddingError as exc:
+            return CheckResult(False, f"{parts[0]}; embeddings failed: {exc}"[:500])
+        finally:
+            await embedder.aclose()
+    else:
+        parts.append("no embedding model: full-text search")
+    return CheckResult(True, "; ".join(parts))
+
+
+REGISTRY: dict[str, ConnectorType] = {
+    "llm": ConnectorType(
+        name="llm",
+        label="LLM gateway",
+        description="Claude through your LiteLLM proxy (or Anthropic / Bedrock directly), plus "
+        "the embedding model. Used by the assistant.",
+        config_model=LlmConfig,
+        secret_fields=("api_key",),
+        writes=False,
+        test=_test_llm,
+    ),
+}

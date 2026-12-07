@@ -16,8 +16,9 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, get_settings
+from app.connectors.runtime import Runtime
 from app.db import make_engine, make_sessionmaker
-from app.llm.client import EmbeddingError, make_embedder, make_llm_client
+from app.llm.client import EmbeddingError
 from app.models import EmailOutbox, KbEntry, Ticket
 from app.services import jira_tickets, sla
 from app.services.assistant import Assistant, AssistantError
@@ -295,9 +296,13 @@ async def run_once(
     settings: Settings,
     mailer: Mailer,
     jira: JiraClient | None,
-    assistant: Assistant | None = None,
+    runtime: Runtime | None = None,
 ) -> None:
     now = datetime.now(UTC)
+    assistant: Assistant | None = None
+    if runtime is not None:
+        async with sessions() as session:
+            assistant = await runtime.get_assistant(session)
     jobs = [
         ("email", lambda s: deliver_emails(s, mailer, now)),
         ("sla", lambda s: check_sla(s, settings, now)),
@@ -328,11 +333,7 @@ async def main() -> None:
     sessions = make_sessionmaker(engine)
     mailer = make_mailer(settings)
     jira = make_jira(settings)
-    assistant = Assistant(
-        settings,
-        make_llm_client(settings) if settings.llm_configured else None,
-        make_embedder(settings),
-    )
+    runtime = Runtime(settings)  # LLM clients from the connectors, rebuilt on change
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -341,13 +342,12 @@ async def main() -> None:
     log.info("worker started (email=%s, jira=%s, every %ss)", settings.email_backend,
              "on" if jira else "off", settings.worker_interval_seconds)  # fmt: skip
     while not stop.is_set():
-        await run_once(sessions, settings, mailer, jira, assistant)
+        await run_once(sessions, settings, mailer, jira, runtime)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), settings.worker_interval_seconds)
     if jira is not None:
         await jira.aclose()
-    if assistant.embedder is not None:
-        await assistant.embedder.aclose()
+    await runtime.aclose()
     await engine.dispose()
     log.info("worker stopped")
 

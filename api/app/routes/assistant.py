@@ -29,8 +29,8 @@ from app.services.assistant import CHAT_SYSTEM, Assistant, AssistantError, Hit
 router = APIRouter(prefix="/api", tags=["assistant"])
 
 
-def _assistant(request: Request) -> Assistant:
-    return request.app.state.assistant
+async def _assistant(request: Request, session: SessionDep) -> Assistant:
+    return await request.app.state.runtime.get_assistant(session)
 
 
 def _http(exc: AssistantError) -> HTTPException:
@@ -43,8 +43,8 @@ class Status(BaseModel):
 
 
 @router.get("/assistant/status")
-async def status(request: Request, _: CurrentUserDep) -> Status:
-    a = _assistant(request)
+async def status(request: Request, _: CurrentUserDep, session: SessionDep) -> Status:
+    a = await _assistant(request, session)
     enabled = a.settings.assistant_enabled
     return Status(chat=enabled and a.available, suggestions=enabled)
 
@@ -91,7 +91,7 @@ class SuggestOut(BaseModel):
 async def suggest(
     body: SuggestIn, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> SuggestOut:
-    a = _assistant(request)
+    a = await _assistant(request, session)
     query = f"{body.title}\n{body.description}".strip()
     if not a.settings.assistant_enabled or len(query) < 8:
         return SuggestOut(suggestion_id=None, items=[])
@@ -180,7 +180,7 @@ async def chat(
     body: ChatIn, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> StreamingResponse:
     """Streams the answer as server-sent events: session, sources, delta*, [replace], done."""
-    a = _assistant(request)
+    a = await _assistant(request, session)
     if not (a.settings.assistant_enabled and a.available):
         raise HTTPException(503, "The assistant isn't available right now.")
     try:
@@ -323,7 +323,7 @@ async def ticket_draft(
     chat_id: uuid.UUID, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDraft:
     """Turn the conversation into a prefilled request (nothing is filed until they submit)."""
-    a = _assistant(request)
+    a = await _assistant(request, session)
     conv = await _own_chat(session, chat_id, user)
     rows = (
         await session.scalars(
@@ -399,7 +399,7 @@ def _number(key: str) -> int:
 @router.get("/tickets/{key}/kb")
 async def get_kb(key: str, request: Request, user: ContributorDep, session: SessionDep) -> KbOut:
     _, entry = await _kb(session, _number(key), user)
-    return _kb_out(entry, _assistant(request).available)
+    return _kb_out(entry, (await _assistant(request, session)).available)
 
 
 class KbIn(BaseModel):
@@ -416,7 +416,7 @@ async def save_kb(
     key: str, body: KbIn, request: Request, user: ContributorDep, session: SessionDep
 ) -> KbOut:
     """Edit the summary and approve it (it then reaches the assistant) or keep it as a draft."""
-    a = _assistant(request)
+    a = await _assistant(request, session)
     ticket, entry = await _kb(session, _number(key), user)
     if ticket.status not in ("resolved", "closed"):
         raise HTTPException(409, "only resolved tickets go into the knowledge base")
@@ -457,4 +457,4 @@ async def redraft_kb(
     else:
         entry.status, entry.attempts, entry.last_error = "pending", 0, None
     await session.commit()
-    return _kb_out(entry, _assistant(request).available)
+    return _kb_out(entry, (await _assistant(request, session)).available)

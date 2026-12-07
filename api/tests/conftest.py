@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.config import Settings
+from app.connectors.runtime import Runtime
 from app.llm.client import Embedder, make_llm_client, test_http_client
 from app.main import create_app
 from app.services.assistant import Assistant
@@ -126,7 +127,7 @@ async def app_factory(
         setting_overrides.setdefault("storage_local_path", str(tmp_path / "attachments"))
         settings = make_settings(**setting_overrides)
         application = create_app(settings)
-        application.state.assistant = make_assistant(settings)
+        application.state.runtime = Runtime(settings, factory=make_assistant)
         application.state.engine = engine
         application.state.sessionmaker = db
         return application

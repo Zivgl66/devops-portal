@@ -88,6 +88,14 @@ class Settings(BaseSettings):
     llm_embedding_model: str = ""
     aws_region: str = "us-east-1"
 
+    # --- connectors (see app/connectors/store.py) ---
+    # A connector YAML file or a directory of them (Helm mounts its ConfigMap here).
+    connectors_path: str = ""
+    # Kubernetes Secrets named in a connector's secretRef are mounted here as <name>/<key>.
+    connectors_secrets_dir: str = "/etc/portal/secrets"
+    # Fernet key that encrypts secrets of connectors made in the admin UI.
+    connectors_encryption_key: SecretStr = SecretStr("")
+
     # --- AI assistant ---
     assistant_enabled: bool = True
     # Requests (chat messages + pre-submit lookups) per person per hour.
