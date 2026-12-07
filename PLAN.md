@@ -233,7 +233,9 @@ or elsewhere, we can import it → *open question 10*.
 environment), or when a Contributor clicks **Run diagnosis**, the agent investigates with read-only
 tools and posts an **internal note** containing: summary, evidence (the actual log lines, metrics and
 events it found), likely root cause, confidence, proposed fix steps and their risk. Contributors
-rate it 👍/👎 and can edit it and share it with the requester. **It never changes anything.**
+rate it 👍/👎 and can edit it and share it with the requester. **Diagnosing never changes
+anything**; the only changes are the write actions in "Write actions" below (pull requests,
+Jenkins runs), gated by `approvalMode`.
 
 **Service catalog is the key.** For each service, an admin records where it lives: cluster +
 namespace + deployment, Argo CD app, Jenkins job(s), Prometheus labels, Loki/ES index or query,
@@ -261,10 +263,10 @@ calls and time, a cancel button, and one run per ticket at a time.
 
 **Safety**: tool output is redacted (tokens, keys, connection strings) and truncated before it
 reaches the model. Every tool call (arguments + truncated result) is stored in `agent_steps` and
-viewable on the ticket. Logs and ticket text are untrusted input, and with no write tools a
-manipulated prompt still can't change anything. Admins have a kill switch. The tool registry
-marks each tool read/write, so approved write runbooks can be added later behind a human approval
-step (not in this plan).
+viewable on the ticket. Logs and ticket text are untrusted input: the read-only tools can't change
+anything, and the write tools (below) only open PRs on the agent's own branch or start allowlisted
+jobs, behind `approvalMode`. Admins have a kill switch. The tool registry marks each tool
+read/write.
 
 ### CVE triage (Sonatype Nexus IQ)
 
@@ -456,7 +458,8 @@ unit tests.
 - **Done when:** deployed to a staging namespace via Argo CD with real Entra sign-in.
 
 **Later / not in this plan:** reply-by-email, Teams/Slack alerts, configurable workflows per type,
-write-capable runbooks with approval, client-side "similar tickets" before submit for duplicates.
+write actions beyond PRs and Jenkins runs (e.g. kubectl runbooks), client-side "similar tickets"
+before submit for duplicates.
 
 ---
 
