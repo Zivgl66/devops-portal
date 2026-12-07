@@ -31,7 +31,7 @@ async def main() -> int:
     args = parser.parse_args()
 
     settings = get_settings()
-    engine = make_engine(settings.database_url)
+    engine = make_engine(settings, direct=True)
     sessions = make_sessionmaker(engine)
 
     async with sessions() as session:

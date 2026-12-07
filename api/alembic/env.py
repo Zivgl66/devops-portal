@@ -7,6 +7,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import get_settings
+from app.db import connect_args
 from app.models import Base
 
 config = context.config
@@ -21,7 +22,8 @@ MIGRATION_LOCK_ID = 0x0DE7_0715
 
 
 def database_url() -> str:
-    return config.get_main_option("sqlalchemy.url") or get_settings().database_url
+    # migrations take an advisory lock: connect directly, not through RDS Proxy
+    return config.get_main_option("sqlalchemy.url") or get_settings().sqlalchemy_url(direct=True)
 
 
 def run_migrations_offline() -> None:
@@ -43,7 +45,7 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_migrations_online() -> None:
-    engine = create_async_engine(database_url())
+    engine = create_async_engine(database_url(), connect_args=connect_args(get_settings()))
     async with engine.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await engine.dispose()

@@ -42,9 +42,36 @@ class LlmConfig(BaseModel):
         "low", description="output_config.effort; empty = the model's default"
     )
     embedding_model: str = Field(
-        "", description="Embeddings alias on the proxy; empty = full-text search"
+        "",
+        description="Embeddings alias on the proxy (fallback when there is no embeddings "
+        "connector); empty = full-text search",
     )
     aws_region: str = Field("us-east-1", description="Region (bedrock only)")
+
+
+class EmbeddingsConfig(BaseModel):
+    """The model that turns knowledge (past fixes, runbooks, notes) into vectors for pgvector."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["litellm", "bedrock", "openai"] = Field(
+        "litellm",
+        description="litellm = your proxy's /embeddings; bedrock = Bedrock InvokeModel directly; "
+        "openai = any OpenAI-compatible /embeddings",
+    )
+    base_url: str = Field("", description="The proxy's or server's URL (litellm / openai)")
+    model: str = Field(
+        "amazon.titan-embed-text-v2:0",
+        description="Model id or proxy alias, e.g. amazon.titan-embed-text-v2:0",
+    )
+    dimensions: int = Field(
+        1024, ge=0, le=4096, description="Vector size (Titan V2: 256, 512 or 1024); 0 = default"
+    )
+    batch_size: int = Field(64, ge=1, le=512, description="Texts per request")
+    aws_region: str = Field("us-east-1", description="Region (bedrock only)")
+
+
+AWS_SECRETS = ("aws_access_key_id", "aws_secret_access_key", "aws_session_token")
 
 
 @dataclass(frozen=True)
@@ -81,14 +108,30 @@ def llm_settings(base: Settings, config: LlmConfig, secrets: dict[str, str]) -> 
             "llm_effort": config.effort,
             "llm_embedding_model": config.embedding_model,
             "aws_region": config.aws_region,
+            **{k: type(base.llm_api_key)(secrets.get(k, "")) for k in AWS_SECRETS},
         }
+    )
+
+
+def embeddings_spec(config: EmbeddingsConfig, secrets: dict[str, str]):
+    from app.llm.client import EmbeddingsSpec
+
+    return EmbeddingsSpec(
+        provider=config.provider,
+        model=config.model,
+        base_url=config.base_url,
+        api_key=secrets.get("api_key", ""),
+        dimensions=config.dimensions,
+        batch_size=config.batch_size,
+        aws_region=config.aws_region,
+        **{k: secrets.get(k, "") for k in AWS_SECRETS},
     )
 
 
 async def _test_llm(base: Settings, config: BaseModel, secrets: dict[str, str]) -> CheckResult:
     from anthropic import APIError
 
-    from app.llm.client import EmbeddingError, make_embedder, make_llm_client
+    from app.llm.client import EmbeddingError, EmbeddingsSpec, make_embedder, make_llm_client
 
     assert isinstance(config, LlmConfig)
     settings = llm_settings(base, config, secrets)
@@ -106,7 +149,7 @@ async def _test_llm(base: Settings, config: BaseModel, secrets: dict[str, str]) 
     except Exception as exc:  # noqa: BLE001 - connection errors, bad URLs, ...
         return CheckResult(False, f"messages: {type(exc).__name__}: {exc}"[:500])
     parts = [f"messages ok ({msg.model}, stop={msg.stop_reason})"]
-    embedder = make_embedder(settings)
+    embedder = make_embedder(EmbeddingsSpec.from_settings(settings))
     if embedder is not None:
         try:
             [vector] = await embedder.embed(["pod is crash looping after deploy"])
@@ -115,9 +158,30 @@ async def _test_llm(base: Settings, config: BaseModel, secrets: dict[str, str]) 
             return CheckResult(False, f"{parts[0]}; embeddings failed: {exc}"[:500])
         finally:
             await embedder.aclose()
-    else:
-        parts.append("no embedding model: full-text search")
     return CheckResult(True, "; ".join(parts))
+
+
+async def _test_embeddings(
+    base: Settings, config: BaseModel, secrets: dict[str, str]
+) -> CheckResult:
+    from app.llm.client import EmbeddingError, make_embedder
+
+    assert isinstance(config, EmbeddingsConfig)
+    if config.provider != "bedrock" and not config.base_url:
+        return CheckResult(False, "base_url is required for the litellm and openai providers")
+    embedder = make_embedder(embeddings_spec(config, secrets))
+    assert embedder is not None
+    try:
+        [vector] = await embedder.embed(["pod is crash looping after deploy"])
+    except EmbeddingError as exc:
+        return CheckResult(False, f"embeddings failed: {exc}"[:500])
+    finally:
+        await embedder.aclose()
+    if config.dimensions and len(vector) != config.dimensions:
+        return CheckResult(
+            False, f"got {len(vector)} dimensions, the connector says {config.dimensions}"
+        )
+    return CheckResult(True, f"embeddings ok ({config.model}, {len(vector)} dimensions)")
 
 
 REGISTRY: dict[str, ConnectorType] = {
@@ -127,8 +191,18 @@ REGISTRY: dict[str, ConnectorType] = {
         description="Claude through your LiteLLM proxy (or Anthropic / Bedrock directly), plus "
         "the embedding model. Used by the assistant.",
         config_model=LlmConfig,
-        secret_fields=("api_key",),
+        secret_fields=("api_key", *AWS_SECRETS),
         writes=False,
         test=_test_llm,
+    ),
+    "embeddings": ConnectorType(
+        name="embeddings",
+        label="Embedding model",
+        description="Turns knowledge (past fixes, runbooks, notes) into vectors stored with "
+        "pgvector, e.g. Titan Text Embeddings V2 on Bedrock (directly or through LiteLLM).",
+        config_model=EmbeddingsConfig,
+        secret_fields=("api_key", *AWS_SECRETS),
+        writes=False,
+        test=_test_embeddings,
     ),
 }

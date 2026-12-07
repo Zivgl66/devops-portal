@@ -265,7 +265,7 @@ async def _attach_suggestion(
     ids = [uuid.UUID(i) for i in suggestion.entry_ids]
     entries = (await session.scalars(select(KbEntry).where(KbEntry.id.in_(ids)))).unique().all()
     shown = [
-        {"title": e.title, "ticket": e.ticket.number}
+        {"title": e.title, "ticket": e.ticket.number if e.ticket else None}
         for e in sorted(entries, key=lambda e: ids.index(e.id))
     ]
     record(session, ticket, user.id, "ai_suggestion", {"entries": shown}, internal=True,

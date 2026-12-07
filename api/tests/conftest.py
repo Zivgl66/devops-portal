@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import (
 
 from app.config import Settings
 from app.connectors.runtime import Runtime
-from app.llm.client import Embedder, make_llm_client, test_http_client
+from app.llm.client import Embedder, EmbeddingsSpec, make_llm_client, test_http_client
 from app.main import create_app
 from app.services.assistant import Assistant
 from scripts import fake_llm
@@ -82,7 +82,7 @@ def make_settings(**overrides: Any) -> Settings:
     return Settings(_env_file=None, **values)
 
 
-def make_assistant(settings: Settings) -> Assistant:
+def make_assistant(settings: Settings, spec: EmbeddingsSpec | None = None) -> Assistant:
     """The real Assistant, wired to the fake gateway app without a network."""
     client = (
         make_llm_client(
@@ -91,9 +91,10 @@ def make_assistant(settings: Settings) -> Assistant:
         if settings.llm_configured
         else None
     )
+    spec = spec or EmbeddingsSpec.from_settings(settings)
     embedder = (
-        Embedder(settings, transport=httpx.ASGITransport(app=fake_llm.app))
-        if settings.embeddings_configured
+        Embedder(spec, transport=httpx.ASGITransport(app=fake_llm.app))
+        if spec is not None and spec.model
         else None
     )
     return Assistant(settings, client, embedder)

@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
 
 
 class Settings(BaseSettings):
@@ -17,6 +18,21 @@ class Settings(BaseSettings):
 
     env: Literal["development", "test", "production"] = "development"
     database_url: str = "postgresql+asyncpg://portal:REDACTED@localhost:5433/devops_portal"
+    # An external database (AWS RDS) by parts; when database_host is set these win over the URL.
+    database_host: str = ""
+    database_port: int = 5432
+    database_name: str = "devops_portal"
+    database_user: str = ""
+    database_password: SecretStr = SecretStr("")
+    # disable | require | verify-ca | verify-full (RDS: verify-full with the RDS CA bundle)
+    database_sslmode: Literal["disable", "require", "verify-ca", "verify-full"] = "disable"
+    database_ssl_root_cert: str = ""  # path to a CA bundle, e.g. /etc/portal/db-ca/ca.pem
+    database_pool_size: int = 5
+    database_max_overflow: int = 10
+    database_statement_timeout_ms: int = 0  # 0 = the server's default
+    # Endpoint for session-bound connections (LISTEN/NOTIFY, advisory locks): the RDS instance or
+    # cluster endpoint when the pooled host is an RDS Proxy. Empty = the same host.
+    database_direct_host: str = ""
     cors_origins: list[str] = []
 
     # --- auth ---
@@ -87,6 +103,12 @@ class Settings(BaseSettings):
     llm_effort: str = "low"
     llm_embedding_model: str = ""
     aws_region: str = "us-east-1"
+    # AWS keys for Bedrock (the llm/embeddings connectors carry their own; these are the env
+    # fallback). Empty = the usual AWS chain. On-prem there is no IRSA: use a Secret, or IAM
+    # Roles Anywhere through a credential_process profile.
+    aws_access_key_id: SecretStr = SecretStr("")
+    aws_secret_access_key: SecretStr = SecretStr("")
+    aws_session_token: SecretStr = SecretStr("")
 
     # --- connectors (see app/connectors/store.py) ---
     # A connector YAML file or a directory of them (Helm mounts its ConfigMap here).
@@ -117,6 +139,23 @@ class Settings(BaseSettings):
             and self.llm_provider == "litellm"
             and bool(self.llm_embedding_model)
         )
+
+    def sqlalchemy_url(self, *, direct: bool = False) -> str:
+        """The async SQLAlchemy URL; `direct` swaps in database_direct_host if there is one."""
+        if self.database_host:
+            url = URL.create(
+                "postgresql+asyncpg",
+                username=self.database_user or None,
+                password=self.database_password.get_secret_value() or None,
+                host=self.database_host,
+                port=self.database_port,
+                database=self.database_name,
+            )
+        else:
+            url = make_url(self.database_url)
+        if direct and self.database_direct_host:
+            url = url.set(host=self.database_direct_host)
+        return url.render_as_string(hide_password=False)
 
     @property
     def api_scope(self) -> str:

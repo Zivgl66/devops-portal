@@ -7,11 +7,11 @@ from sqlalchemy import text
 
 from app.services.hub import NotificationHub
 from app.services.notify import CHANNEL
-from tests.conftest import TEST_DB_URL
+from tests.conftest import make_settings
 
 
 async def test_notify_reaches_the_subscriber(engine):
-    hub = NotificationHub(TEST_DB_URL)
+    hub = NotificationHub(make_settings())
     await hub.start()
     try:
         await hub.wait_connected()

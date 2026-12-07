@@ -250,6 +250,8 @@ async def draft_kb(session: AsyncSession, settings: Settings, assistant: Assista
             continue
         done += 1
         ticket = entry.ticket
+        if ticket is None:
+            continue
         await notify(
             session, settings, [ticket.assignee], ticket=ticket, kind="kb_draft",
             title=f"Review the knowledge-base summary for {key_of(settings, ticket)}",
@@ -268,10 +270,7 @@ async def embed_kb(session: AsyncSession, assistant: Assistant) -> int:
         (
             await session.scalars(
                 select(KbEntry)
-                .where(
-                    KbEntry.status == "approved",
-                    KbEntry.embedding_model.is_distinct_from(assistant.embedder.model),
-                )
+                .where(assistant.needs_embedding())
                 .limit(EMBED_BATCH)
                 .with_for_update(skip_locked=True, of=KbEntry)
             )
@@ -329,7 +328,7 @@ async def main() -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     settings = get_settings()
-    engine = make_engine(settings.database_url)
+    engine = make_engine(settings, direct=True)  # advisory locks: no RDS Proxy
     sessions = make_sessionmaker(engine)
     mailer = make_mailer(settings)
     jira = make_jira(settings)

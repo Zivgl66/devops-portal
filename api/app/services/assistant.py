@@ -12,6 +12,7 @@ Guardrails (PLAN.md §3):
 * Per-person rate limit on chat and lookups.
 """
 
+import hashlib
 import json
 import re
 import uuid
@@ -21,7 +22,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from anthropic import APIError
-from sqlalchemy import func, literal_column, select
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import ColumnElement, and_, func, literal_column, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -83,6 +85,44 @@ Reply with only a JSON object with these keys, no markdown:
 - "description": what the person needs and everything useful they said, in plain sentences
 - "priority": P1 (production down / everyone blocked), P2 (a team is blocked), P3 (normal) or \
 P4 (whenever)"""
+
+
+# HNSW supports up to 2000 dimensions for `vector`; bigger models are searched without an index.
+HNSW_MAX_DIM = 2000
+_known_indexes: set[str] = set()
+
+
+def vector_index_name(model: str, dim: int) -> str:
+    digest = hashlib.sha1(f"{model}|{dim}".encode()).hexdigest()[:12]
+    return f"ix_kb_entries_hnsw_{digest}"
+
+
+async def ensure_vector_index(session: AsyncSession, model: str, dim: int) -> str | None:
+    """A partial HNSW (cosine) index for one embedding model and dimension.
+
+    The embedding column has no fixed dimension (the model is a connector setting), so each
+    (model, dimension) gets its own expression index over embedding::vector(dim), limited to that
+    model's rows. Search uses the same cast, so the planner can use it."""
+    if dim > HNSW_MAX_DIM or dim < 1:
+        return None
+    name = vector_index_name(model, dim)
+    if name in _known_indexes:
+        return name
+    exists = await session.scalar(
+        select(func.count()).select_from(text("pg_indexes")).where(text("indexname = :n")),
+        {"n": name},
+    )
+    if not exists:
+        quoted = model.replace("'", "''")
+        await session.execute(
+            text(
+                f"CREATE INDEX IF NOT EXISTS {name} ON kb_entries "
+                f"USING hnsw ((embedding::vector({int(dim)})) vector_cosine_ops) "
+                f"WHERE embedding_model = '{quoted}' AND embedding_dim = {int(dim)}"
+            )
+        )
+    _known_indexes.add(name)
+    return name
 
 
 class AssistantError(Exception):
@@ -264,8 +304,22 @@ class Assistant:
         for entry, vector in zip(entries, vectors, strict=True):
             entry.embedding = vector
             entry.embedding_model = self.embedder.model
+            entry.embedding_dim = len(vector)
         self.log(session, None, "embed", self.embedder.model)
+        for dim in {len(v) for v in vectors}:
+            await ensure_vector_index(session, self.embedder.model, dim)
         return len(entries)
+
+    def needs_embedding(self) -> ColumnElement[bool]:
+        """Approved entries with no vector, or one from another model or dimension."""
+        assert self.embedder is not None
+        stale = [
+            KbEntry.embedding.is_(None),
+            KbEntry.embedding_model.is_distinct_from(self.embedder.model),
+        ]
+        if self.embedder.spec.dimensions:
+            stale.append(KbEntry.embedding_dim.is_distinct_from(self.embedder.spec.dimensions))
+        return and_(KbEntry.status == "approved", or_(*stale))
 
     async def search(
         self,
@@ -286,10 +340,16 @@ class Assistant:
             except EmbeddingError:
                 vector = None
             if vector is not None:
-                distance = KbEntry.embedding.cosine_distance(vector)
+                # cast to the fixed dimension so the per-model HNSW index can serve the query
+                dim = len(vector)
+                distance = KbEntry.embedding.cast(Vector(dim)).cosine_distance(vector)
                 rows = await session.execute(
                     select(KbEntry, distance)
-                    .where(*visible, KbEntry.embedding_model == self.embedder.model)
+                    .where(
+                        *visible,
+                        KbEntry.embedding_model == self.embedder.model,
+                        KbEntry.embedding_dim == dim,
+                    )
                     .order_by(distance)
                     .limit(limit * 4)
                 )

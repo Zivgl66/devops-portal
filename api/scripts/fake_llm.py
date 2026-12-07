@@ -70,11 +70,11 @@ def words(text: str) -> list[str]:
     return out
 
 
-def embed(text: str) -> list[float]:
-    vec = [0.0] * DIMENSIONS
+def embed(text: str, dimensions: int = DIMENSIONS) -> list[float]:
+    vec = [0.0] * dimensions
     for w in words(text):
         h = int.from_bytes(hashlib.sha256(w.encode()).digest()[:4], "big")
-        vec[h % DIMENSIONS] += 1.0 if h & 1 << 31 else -1.0
+        vec[h % dimensions] += 1.0 if h & 1 << 31 else -1.0
     norm = math.sqrt(sum(v * v for v in vec)) or 1.0
     return [round(v / norm, 6) for v in vec]
 
@@ -90,11 +90,13 @@ async def embeddings(
     inputs = body.get("input")
     texts = [inputs] if isinstance(inputs, str) else list(inputs or [])
     calls.append({"endpoint": "embeddings", "body": body})
+    dims = int(body.get("dimensions") or DIMENSIONS)
     return {
         "object": "list",
         "model": body.get("model", "fake-embed"),
         "data": [
-            {"object": "embedding", "index": i, "embedding": embed(t)} for i, t in enumerate(texts)
+            {"object": "embedding", "index": i, "embedding": embed(t, dims)}
+            for i, t in enumerate(texts)
         ],
         "usage": {"prompt_tokens": sum(len(words(t)) for t in texts), "total_tokens": 0},
     }

@@ -506,7 +506,7 @@ async def main() -> None:
     settings = get_settings()
     if settings.env == "production":
         sys.exit("refusing to seed demo data with PORTAL_ENV=production")
-    engine = make_engine(settings.database_url)
+    engine = make_engine(settings, direct=True)
     async with make_sessionmaker(engine)() as session:
         removed = await remove_demo(session)
         created = 0

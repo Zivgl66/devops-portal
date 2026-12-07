@@ -51,7 +51,9 @@ def by_name(rows: list[dict]) -> dict[str, dict]:
 async def test_types_describe_their_form(actors):
     types = (await actors.call("admin", "GET", f"{URL}/types")).json()
     llm_type = next(t for t in types if t["type"] == "llm")
-    assert llm_type["secret_fields"] == ["api_key"] and llm_type["writes"] is False
+    assert llm_type["secret_fields"] == [
+        "api_key", "aws_access_key_id", "aws_secret_access_key", "aws_session_token",
+    ] and llm_type["writes"] is False  # fmt: skip
     props = llm_type["schema"]["properties"]
     assert props["provider"]["enum"] == ["litellm", "anthropic", "bedrock"]
     assert "api_key" not in props  # secrets aren't part of the config
@@ -88,7 +90,7 @@ async def test_env_settings_show_as_a_deprecated_connector(actors):
     env = rows["llm"]
     assert env["source"] == "env" and env["in_use"] is True
     assert env["config"]["base_url"] == "http://fake-llm"
-    assert env["secrets"] == {"api_key": True}
+    assert env["secrets"]["api_key"] is True
     assert "REDACTED" not in json.dumps(rows)
 
 
@@ -101,7 +103,7 @@ async def test_ui_connector_secrets_are_encrypted_and_never_returned(admin_app, 
     assert resp.status_code == 201, resp.text
     assert SECRET not in resp.text
     row = by_name(resp.json())["llm"]
-    assert row["source"] == "ui" and row["in_use"] and row["secrets"] == {"api_key": True}
+    assert row["source"] == "ui" and row["in_use"] and row["secrets"]["api_key"] is True
     assert SECRET not in (await actors.call("admin", "GET", URL)).text
     async with db() as session:
         stored = await session.scalar(select(Connector).where(Connector.name == "llm"))
@@ -121,10 +123,10 @@ async def test_update_keeps_or_clears_secrets(admin_app):
     body = {**llm("gw", model="claude-sonnet-5-5"), "secrets": {}}
     rows = by_name((await actors.call("admin", "PUT", f"{URL}/gw", json=body)).json())
     assert rows["gw"]["config"]["model"] == "claude-sonnet-5-5"
-    assert rows["gw"]["secrets"] == {"api_key": True}  # left out: kept
+    assert rows["gw"]["secrets"]["api_key"] is True  # left out: kept
     body["secrets"] = {"api_key": ""}
     rows = by_name((await actors.call("admin", "PUT", f"{URL}/gw", json=body)).json())
-    assert rows["gw"]["secrets"] == {"api_key": False}  # "": cleared
+    assert rows["gw"]["secrets"]["api_key"] is False  # "": cleared
     resp = await actors.call("admin", "PUT", f"{URL}/gw", json={**body, "name": "other"})
     assert resp.status_code == 422
     rows = by_name((await actors.call("admin", "DELETE", f"{URL}/gw")).json())
@@ -185,7 +187,7 @@ async def test_git_connectors_win_and_are_read_only(admin_app, tmp_path, monkeyp
     git = rows["llm"]
     assert git["source"] == "git" and git["in_use"]
     assert git["config"]["base_url"] == "http://gateway-from-git"  # ${VAR:-default}
-    assert git["secrets"] == {"api_key": True} and SECRET not in json.dumps(rows)
+    assert git["secrets"]["api_key"] is True and SECRET not in json.dumps(rows)
     assert rows["broken"]["error"] and "provider" in rows["broken"]["error"]
     assert rows["broken"]["in_use"] is False
 

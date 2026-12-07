@@ -71,7 +71,8 @@ def _known(hit: Hit, user: CurrentUser, prefix: str) -> KnownFix:
         cause=e.cause,
         fix=e.fix,
         score=hit.score,
-        ticket_key=ticket_svc.ticket_key(prefix, e.ticket.number) if ticket_svc.is_team(user)
+        ticket_key=ticket_svc.ticket_key(prefix, e.ticket.number)
+        if ticket_svc.is_team(user) and e.ticket is not None
         else None,
     )  # fmt: skip
 

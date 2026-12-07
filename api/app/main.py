@@ -18,6 +18,7 @@ from app.routes import (
     dashboard,
     health,
     me,
+    memory,
     notifications,
     sla,
     tickets,
@@ -39,10 +40,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Tests attach their own engine before startup; only create one if missing.
         owns_engine = not hasattr(app.state, "engine")
         if owns_engine:
-            app.state.engine = make_engine(settings.database_url)
+            app.state.engine = make_engine(settings)
             app.state.sessionmaker = make_sessionmaker(app.state.engine)
             # live notifications need a LISTEN connection; tests run without one
-            app.state.hub = NotificationHub(settings.database_url)
+            app.state.hub = NotificationHub(settings)
             await app.state.hub.start()
         log.info("devops-portal api starting (env=%s, auth=%s)", settings.env, settings.auth_mode)
         yield
@@ -98,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         dashboard.router,
         assistant.router,
         connectors.router,
+        memory.router,
         admin.router,
     ):
         app.include_router(router)

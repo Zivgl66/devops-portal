@@ -13,20 +13,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.connectors import store
-from app.connectors.types import LlmConfig, llm_settings
-from app.llm.client import make_embedder, make_llm_client
+from app.connectors.types import EmbeddingsConfig, LlmConfig, embeddings_spec, llm_settings
+from app.llm.client import EmbeddingsSpec, make_embedder, make_llm_client
 from app.services.assistant import Assistant
 
 CHECK_SECONDS = 10.0
-AssistantFactory = Callable[[Settings], Assistant]
+AssistantFactory = Callable[[Settings, EmbeddingsSpec | None], Assistant]
 
 
-def default_assistant(settings: Settings) -> Assistant:
+def default_assistant(settings: Settings, spec: EmbeddingsSpec | None) -> Assistant:
     return Assistant(
         settings,
         make_llm_client(settings) if settings.llm_configured else None,
-        make_embedder(settings),
+        make_embedder(spec),
     )
+
+
+def pick_embeddings(connector: store.Resolved | None, llm: Settings) -> EmbeddingsSpec | None:
+    """The `embeddings` connector, else the llm connector's embedding_model (fallback)."""
+    if connector is not None:
+        assert isinstance(connector.config, EmbeddingsConfig)
+        return embeddings_spec(connector.config, connector.secrets)
+    return EmbeddingsSpec.from_settings(llm)
 
 
 def assistant_settings(base: Settings, connector: store.Resolved | None) -> Settings:
@@ -40,8 +48,9 @@ class Runtime:
     def __init__(self, settings: Settings, factory: AssistantFactory | None = None) -> None:
         self.settings = settings
         self.factory = factory or default_assistant
-        self.assistant = self.factory(assistant_settings(settings, None))
+        self.assistant = self.factory(assistant_settings(settings, None), None)
         self.connector: store.Resolved | None = None
+        self.embeddings: store.Resolved | None = None
         self._fingerprint: str | None = None
         self._checked = 0.0
 
@@ -59,8 +68,10 @@ class Runtime:
         if fingerprint != self._fingerprint:
             connectors = await store.load_all(session, self.settings)
             self.connector = store.pick(connectors, "llm")
+            self.embeddings = store.pick(connectors, "embeddings")
+            llm = assistant_settings(self.settings, self.connector)
             old = self.assistant
-            self.assistant = self.factory(assistant_settings(self.settings, self.connector))
+            self.assistant = self.factory(llm, pick_embeddings(self.embeddings, llm))
             self._fingerprint = fingerprint
             if old.embedder is not None:
                 await old.embedder.aclose()

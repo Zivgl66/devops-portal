@@ -14,6 +14,8 @@ from collections.abc import AsyncIterator
 
 import asyncpg
 
+from app.config import Settings
+from app.db import connect_args
 from app.services.notify import CHANNEL
 
 log = logging.getLogger(__name__)
@@ -24,8 +26,10 @@ def asyncpg_dsn(sqlalchemy_url: str) -> str:
 
 
 class NotificationHub:
-    def __init__(self, database_url: str) -> None:
-        self._dsn = asyncpg_dsn(database_url)
+    def __init__(self, settings: Settings) -> None:
+        # LISTEN holds the session: a direct connection, not through RDS Proxy
+        self._dsn = asyncpg_dsn(settings.sqlalchemy_url(direct=True))
+        self._connect_args = connect_args(settings)
         self._queues: dict[str, set[asyncio.Queue[str]]] = defaultdict(set)
         self._task: asyncio.Task[None] | None = None
         self._connected = asyncio.Event()
@@ -48,7 +52,7 @@ class NotificationHub:
         while True:
             conn = None
             try:
-                conn = await asyncpg.connect(self._dsn)
+                conn = await asyncpg.connect(self._dsn, **self._connect_args)
                 closed = asyncio.Event()
                 conn.add_termination_listener(lambda _c, ev=closed: ev.set())
                 await conn.add_listener(CHANNEL, self._on_notify)

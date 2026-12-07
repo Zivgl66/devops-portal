@@ -13,15 +13,21 @@ from app.models.base import Base, utcnow
 from app.models.ticket import Ticket
 from app.models.user import User
 
+MEMORY_SOURCES = ("ticket_fix", "manual", "runbook", "doc", "service_note")
+
 
 class KbEntry(Base):
-    """A reviewed "problem -> cause -> fix" summary of a resolved ticket: the bot's knowledge."""
+    """One piece of the assistant's memory. Most are reviewed "problem -> cause -> fix" summaries
+    of resolved tickets (source ticket_fix); admins can add others (runbooks, notes, ...)."""
 
     __tablename__ = "kb_entries"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    ticket_id: Mapped[uuid.UUID] = mapped_column(
+    ticket_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("tickets.id", ondelete="CASCADE"), unique=True
+    )
+    source: Mapped[str] = mapped_column(
+        String(20), default="ticket_fix", server_default="ticket_fix", index=True
     )
     status: Mapped[str] = mapped_column(String(20), index=True)
     title: Mapped[str] = mapped_column(String(200), default="", server_default="")
@@ -31,9 +37,13 @@ class KbEntry(Base):
     shareable: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     embedding: Mapped[list[float] | None] = mapped_column(Vector(), deferred=True)
     embedding_model: Mapped[str | None] = mapped_column(String(120))
+    embedding_dim: Mapped[int | None] = mapped_column(Integer)
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     last_error: Mapped[str | None] = mapped_column(Text)
     reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -44,8 +54,8 @@ class KbEntry(Base):
         DateTime(timezone=True), default=utcnow, server_default=func.now(), onupdate=utcnow
     )
 
-    ticket: Mapped[Ticket] = relationship(lazy="joined")
-    reviewed_by: Mapped[User | None] = relationship(lazy="joined")
+    ticket: Mapped[Ticket | None] = relationship(lazy="joined")
+    reviewed_by: Mapped[User | None] = relationship(lazy="joined", foreign_keys=[reviewed_by_id])
 
 
 class AiSuggestion(Base):

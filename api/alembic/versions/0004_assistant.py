@@ -27,8 +27,33 @@ def _ts(name: str, nullable: bool = False) -> sa.Column:
     )
 
 
+PGVECTOR_HELP = (
+    "The knowledge base needs the pgvector extension. On AWS RDS for PostgreSQL (15.2+ / 16) it is "
+    "installed but must be enabled once by a user with the rds_superuser role: "
+    "CREATE EXTENSION vector; (see docs/aws-setup.md). Then run the migrations again."
+)
+
+
+def _ensure_pgvector() -> None:
+    """Enable pgvector, or stop with a message that says what to do (RDS needs rds_superuser)."""
+    bind = op.get_bind()
+    if bind.execute(sa.text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).scalar():
+        return
+    available = bind.execute(
+        sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")
+    ).scalar()
+    if not available:
+        raise RuntimeError("pgvector isn't available on this Postgres server. " + PGVECTOR_HELP)
+    try:
+        bind.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
+    except sa.exc.DBAPIError as exc:
+        raise RuntimeError(
+            f"Couldn't create the pgvector extension ({exc.orig}). {PGVECTOR_HELP}"
+        ) from exc
+
+
 def upgrade() -> None:
-    op.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    _ensure_pgvector()
 
     op.create_table(
         "kb_entries",
