@@ -32,7 +32,7 @@ possible). Set per connector, per action and per repo/job; the most specific set
 | CI/CD | `argocd` | **built** | argocd_app_status | – |
 | Observability | `prometheus` | **built** | prometheus_query, prometheus_query_range, prometheus_alerts | – |
 | Observability | `loki` | **built** | loki_query | – |
-| Observability | `elasticsearch` | planned (Phase 5) | search_logs | – |
+| Observability | `elasticsearch` | **built** | es_search | – |
 | Observability | `cloudwatch` | planned (Phase 5) | logs_insights, get_metric | – |
 | Platform | `kubernetes` | **built** | k8s_list_pods, k8s_pod_events, k8s_deployment_status, k8s_pod_logs | – |
 | Platform | `aws` | planned (Phase 5) | describe | – |
@@ -219,10 +219,24 @@ pipeline (`|= "ERROR"`, `|~ "timeout|refused"`) runs on the service's own stream
 **Secret:** `token` (optional). **Map a service:** `selector` = the stream selector, e.g.
 `{namespace="shop",app="checkout-api"}`.
 
-### `elasticsearch`: Elasticsearch / OpenSearch (planned, Phase 5)
+### `elasticsearch`: Elasticsearch / OpenSearch (built)
 
-- **Read:** `search_logs` (index allowlist, size cap) · **Config:** `base_url`, `indices` ·
-  **Secrets:** `api_key`
+`es_search` runs a Lucene query string (`level:ERROR AND message:"timeout"`) over the last N
+minutes (up to 1440) and returns up to 50 hits, newest first: time, index, level, service, pod
+and the message (500 chars). Without an `index` it searches the service's index and adds its
+`filter`.
+
+| Config | Meaning |
+| --- | --- |
+| `base_url` | e.g. `https://es.example:9200` (OpenSearch works the same) |
+| `verify_tls` | check the server certificate (default on) |
+| `username` | set to use Basic auth with the `password` secret; empty = the `api_key` secret |
+| `indices` | glob allowlist of index patterns (default `logs-*`); hidden `.indices` need an explicit entry |
+| `timestamp_field`, `message_field` | default `@timestamp` and `message` |
+
+**Secrets:** `api_key` (the base64 `id:api_key` Elasticsearch gives you), or `password`. Create the
+key with `read` and `view_index_metadata` on the allowlisted indices only.
+**Map a service:** `index` (e.g. `logs-shop-*`) and an optional `filter` (`service.name:"checkout-api"`).
 
 ### `cloudwatch` (planned, Phase 5)
 

@@ -264,3 +264,43 @@ async def test_prometheus_loki_connection_tests(kind, config, text):
     assert ok and text in message
     ok, message = await check(kind, {**config, "username": "u"}, {"token": "forbidden"})
     assert not ok and "not allowed (403)" in message
+
+
+# --- Elasticsearch ------------------------------------------------------------------------------
+
+ES = {"base_url": f"{OPS}/elasticsearch", "indices": ["logs-*"]}
+ES_INFRA = {"elasticsearch": {"index": "logs-shop-*", "filter": 'service.name:"checkout-api"'}}
+
+
+async def test_elasticsearch_in_a_run(env, db):
+    actors, app = env
+    await add_connector(actors, "elasticsearch", ES, {"api_key": "REDACTED"})
+    key = await mapped_ticket(actors, ES_INFRA)
+    result = await run(app, db, actors, key)
+    s = step(result, "es_search")
+    assert s["input"]["query"] == "level:ERROR"
+    assert '"total": 38' in s["output"] and '"shown": 20' in s["output"]
+    assert "required variable PAYMENTS_API_URL" in s["output"]
+    assert "elasticsearch: config: required variable PAYMENTS_API_URL" in result["result"]
+
+
+async def test_elasticsearch_allowlist_and_caps():
+    ctx = lambda cfg=ES: tool_ctx("elasticsearch", cfg, {"api_key": "k"}, ES_INFRA)  # noqa: E731
+    out = await call(ctx(), "es_search", {"query": "*", "size": 500, "minutes": 5})
+    assert '"shown": 50' in out and '"total": 152' in out and '"minutes": 5' in out
+    for index, msg in (("billing-*", "allowlist"), (".security", "allowlist"),
+                       ("logs-*,secrets", "allowlist"), ("_all", "invalid index")):  # fmt: skip
+        with pytest.raises(ToolError, match=msg):
+            await call(ctx(), "es_search", {"query": "*", "index": index})
+    with pytest.raises(ToolError, match="not found"):
+        await call(ctx({**ES, "indices": ["*"]}), "es_search", {"query": "*", "index": "metrics"})
+
+
+@pytest.mark.parametrize(
+    ("config", "secrets", "ok", "text"),
+    [(ES, {"api_key": "k"}, True, "elasticsearch 8.15.0 (cluster logs-prod)"),
+     ({**ES, "username": "reader"}, {"password": "forbidden"}, False, "not allowed (403)")],
+)  # fmt: skip
+async def test_elasticsearch_connection_test(config, secrets, ok, text):
+    result = await check("elasticsearch", config, secrets)
+    assert result[0] is ok and text in result[1]

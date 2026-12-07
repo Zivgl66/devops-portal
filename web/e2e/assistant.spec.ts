@@ -78,7 +78,7 @@ test("admins see connectors and can test them", async ({ page }) => {
   await signInAs(page, "Ada Admin");
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Connectors" }).click();
   const list = page.getByTestId("connectors");
-  await expect(list.getByText("Managed in Git")).toHaveCount(6); // the llm, the (fake) cluster, and Argo CD, Jenkins, Prometheus, Loki (fake_ops)
+  await expect(list.getByText("Managed in Git")).toHaveCount(7); // the llm, the (fake) cluster, and Argo CD, Jenkins, Prometheus, Loki, ES (fake_ops)
   await expect(list.getByText("In use").first()).toBeVisible();
   for (const button of await list.getByRole("button", { name: "Test connection" }).all()) await button.click();
   await expect(page.getByTestId("test-llm")).toContainText("Connection OK", { timeout: 20_000 });
@@ -87,6 +87,7 @@ test("admins see connectors and can test them", async ({ page }) => {
   await expect(page.getByTestId("test-jenkins")).toContainText("signed in as portal-agent", { timeout: 20_000 });
   await expect(page.getByTestId("test-prometheus")).toContainText("12 targets", { timeout: 20_000 });
   await expect(page.getByTestId("test-loki")).toContainText("5 labels", { timeout: 20_000 });
+  await expect(page.getByTestId("test-elasticsearch")).toContainText("8.15.0", { timeout: 20_000 });
   // no Edit/Delete for a Git-managed connector
   await expect(list.getByRole("button", { name: "Edit" })).toHaveCount(0);
   // the whole map is visible, grouped by kind; planned types are disabled cards

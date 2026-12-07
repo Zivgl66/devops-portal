@@ -88,3 +88,16 @@ spec:
   secretRef:
     name: fake-ops
     keys: { token: token }
+---
+# Elasticsearch for the agent: scripts/fake_ops.py (index logs-shop-*).
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: elasticsearch
+spec:
+  type: elasticsearch
+  config:
+    base_url: http://fake-ops:8080/elasticsearch
+  secretRef:
+    name: fake-ops
+    keys: { api_key: token }

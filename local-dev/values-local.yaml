@@ -85,6 +85,13 @@ connectors:
     secretRef:
       name: fake-ops
       keys: { token: token }
+  - name: elasticsearch
+    type: elasticsearch
+    config:
+      base_url: http://fake-ops:8080/elasticsearch
+    secretRef:
+      name: fake-ops
+      keys: { api_key: token }
 
 agent:
   kubernetes:

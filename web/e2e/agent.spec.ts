@@ -18,6 +18,7 @@ test("the diagnosis agent investigates a ticket and its result can be shared", a
       jenkins: { job: "shop/checkout-api/main" },
       prometheus: { selector: 'namespace="shop",app="checkout-api"' },
       loki: { selector: '{namespace="shop",app="checkout-api"}' },
+      elasticsearch: { index: "logs-shop-*" },
     },
   });
   const uma = await apiAs(request, "user");
@@ -44,6 +45,7 @@ test("the diagnosis agent investigates a ticket and its result can be shared", a
   await expect(steps.getByText("Checked the Jenkins build")).toBeVisible();
   await expect(steps.getByText("Checked firing alerts")).toBeVisible();
   await expect(steps.getByText(/Searched Loki logs/)).toBeVisible();
+  await expect(steps.getByText(/Searched Elasticsearch/)).toBeVisible();
   await expect(card.getByTestId("agent-result")).toContainText("drop PAYMENTS_API_URL");
   await expect(card.getByTestId("agent-result")).toContainText("Degraded");
   const result = card.getByTestId("agent-result");
