@@ -70,6 +70,21 @@ connectors:
     secretRef:
       name: fake-ops
       keys: { user: user, api_token: token }
+  - name: prometheus
+    type: prometheus
+    config:
+      base_url: http://fake-ops:8080/prometheus
+    secretRef:
+      name: fake-ops
+      keys: { token: token }
+  - name: loki
+    type: loki
+    config:
+      base_url: http://fake-ops:8080/loki
+      tenant: shop
+    secretRef:
+      name: fake-ops
+      keys: { token: token }
 
 agent:
   kubernetes:

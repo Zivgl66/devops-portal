@@ -323,7 +323,7 @@ def _evidence(done: dict[str, str]) -> list[str]:
         ("cloudwatch_logs_insights", "cloudwatch"),
     ):
         if tool in done:
-            hit = re.search(r"(ERROR[ :][^\"\\n]{0,120}|\"alertname\": \"[^\"]+\")", done[tool])
+            hit = re.search(r"(ERROR[ :][^\"\n]{0,120}|\"alertname\": \"[^\"]+\")", done[tool])
             found = hit.group(1) if hit else _field(done[tool], "message")
             lines.append(f"- {label}: {found or done[tool][:120]}")
     if "nexus_iq_report" in done:

@@ -30,8 +30,8 @@ possible). Set per connector, per action and per repo/job; the most specific set
 | Source control | `azure_devops` | planned (Phase 5) | get_file, list_commits, get_pull_request | open_pr |
 | CI/CD | `jenkins` | **built** (read) | jenkins_build, jenkins_console_tail | trigger_job (next) |
 | CI/CD | `argocd` | **built** | argocd_app_status | – |
-| Observability | `prometheus` | planned (Phase 5) | query, query_range, alerts | – |
-| Observability | `loki` | planned (Phase 5) | query_logs | – |
+| Observability | `prometheus` | **built** | prometheus_query, prometheus_query_range, prometheus_alerts | – |
+| Observability | `loki` | **built** | loki_query | – |
 | Observability | `elasticsearch` | planned (Phase 5) | search_logs | – |
 | Observability | `cloudwatch` | planned (Phase 5) | logs_insights, get_metric | – |
 | Platform | `kubernetes` | **built** | k8s_list_pods, k8s_pod_events, k8s_deployment_status, k8s_pod_logs | – |
@@ -179,15 +179,45 @@ then `argocd account generate-token --account portal`.
 
 ## Observability
 
-### `prometheus` (planned, Phase 5)
+### `prometheus`: Prometheus and compatibles (built)
 
-- **Read:** `query`, `query_range`, `alerts` (range/step caps) · **Config:** `base_url` ·
-  **Secrets:** `bearer_token`
+| Tool | What it reads |
+| --- | --- |
+| `prometheus_query` | a PromQL instant query; up to 30 series |
+| `prometheus_query_range` | a range query over the last N minutes (capped by `max_range_hours`); the step grows so a series has at most 240 points, and each comes back summarized (min, max, first, last, ~12 samples) |
+| `prometheus_alerts` | firing and pending alerts, the service's own first |
 
-### `loki` (planned, Phase 5)
+In a query, `{{selector}}` becomes the service's label matchers, e.g.
+`rate(http_requests_total{{{selector}},code=~"5.."}[5m])`.
 
-- **Read:** `query_logs` (line and time-window caps) · **Config:** `base_url`, `tenant` ·
-  **Secrets:** `bearer_token`
+| Config | Meaning |
+| --- | --- |
+| `base_url` | e.g. `https://prometheus.example` (Thanos Query, Mimir `/prometheus`, VictoriaMetrics work too) |
+| `verify_tls` | check the server certificate (default on) |
+| `username` | set for Basic auth (Grafana Cloud, a proxy); empty = `token` is a Bearer token |
+| `org_id` | `X-Scope-OrgID` for a Mimir/Cortex tenant |
+| `max_range_hours` | longest range query (1-168, default 24) |
+
+**Secret:** `token` (optional when Prometheus has no auth).
+**Map a service:** `selector` = label matchers, e.g. `namespace="shop",app="checkout-api"`.
+
+### `loki`: Grafana Loki (built)
+
+`loki_query` runs LogQL over the last N minutes (up to `max_minutes`, default 360) and returns
+up to 200 lines, newest first, each tagged with its namespace/app/pod. A query that starts with a
+pipeline (`|= "ERROR"`, `|~ "timeout|refused"`) runs on the service's own streams; metric queries
+(`count_over_time`, `rate`) come back as series.
+
+| Config | Meaning |
+| --- | --- |
+| `base_url` | e.g. `https://loki.example` |
+| `verify_tls` | check the server certificate (default on) |
+| `username` | set for Basic auth; empty = `token` is a Bearer token |
+| `tenant` | `X-Scope-OrgID` for multi-tenant Loki |
+| `max_minutes` | widest window a query may cover (5-1440, default 360) |
+
+**Secret:** `token` (optional). **Map a service:** `selector` = the stream selector, e.g.
+`{namespace="shop",app="checkout-api"}`.
 
 ### `elasticsearch`: Elasticsearch / OpenSearch (planned, Phase 5)
 

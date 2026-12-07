@@ -61,3 +61,30 @@ spec:
   secretRef:
     name: fake-ops
     keys: { user: user, api_token: token }
+---
+# Prometheus for the agent: scripts/fake_ops.py.
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: prometheus
+spec:
+  type: prometheus
+  config:
+    base_url: http://fake-ops:8080/prometheus
+  secretRef:
+    name: fake-ops
+    keys: { token: token }
+---
+# Loki for the agent: scripts/fake_ops.py.
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: loki
+spec:
+  type: loki
+  config:
+    base_url: http://fake-ops:8080/loki
+    tenant: shop
+  secretRef:
+    name: fake-ops
+    keys: { token: token }

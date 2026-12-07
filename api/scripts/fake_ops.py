@@ -298,8 +298,12 @@ async def prom_range(query: str, start: float, end: float, step: float,
         # healthy (0.001) for the first half of the window, then broken (0.97)
         points.append([t, "0.97" if t > (start + end) / 2 else "0.001"])
         t += step
-    return _prom_ok({"resultType": "matrix", "result": [
-        {"metric": {"namespace": "shop", "app": "checkout-api"}, "values": points}]})
+    return _prom_ok(
+        {
+            "resultType": "matrix",
+            "result": [{"metric": {"namespace": "shop", "app": "checkout-api"}, "values": points}],
+        }
+    )
 
 
 @prometheus.get("/api/v1/alerts")
@@ -434,8 +438,9 @@ IQ_COMPONENTS = [
     {"displayName": "left-padder 1.0.0", "packageUrl": "pkg:npm/left-padder@1.0.0",
      "dependencyData": {"directDependency": True},
      "violations": [_violation("Security-High", 7,
-                               "Found security vulnerability sonatype-2022-4521 with severity 7.1.")]},
-    {"displayName": "commons-text 1.9", "packageUrl": "pkg:maven/org.apache.commons/commons-text@1.9",
+                               "Found vulnerability sonatype-2022-4521 with severity 7.1.")]},
+    {"displayName": "commons-text 1.9",
+     "packageUrl": "pkg:maven/org.apache.commons/commons-text@1.9",
      "violations": [_violation("Security-Medium", 5,
                                "Found security vulnerability CVE-2022-42889 with severity 5.0.")]},
     {"displayName": "netty-codec 4.1.68", "packageUrl": "pkg:maven/io.netty/netty-codec@4.1.68",

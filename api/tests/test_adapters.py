@@ -192,3 +192,75 @@ async def test_jenkins_explicit_build_allowlist_and_paths():
 async def test_jenkins_connection_test(token, ok, text):
     result = await check("jenkins", JENKINS, {"user": "portal-agent", "api_token": token})
     assert result[0] is ok and text in result[1]
+
+
+# --- Prometheus / Loki --------------------------------------------------------------------------
+
+PROM = {"base_url": f"{OPS}/prometheus"}
+LOKI = {"base_url": f"{OPS}/loki", "tenant": "shop"}
+PROM_INFRA = {"prometheus": {"selector": 'namespace="shop",app="checkout-api"'}}
+LOKI_INFRA = {"loki": {"selector": '{namespace="shop",app="checkout-api"}'}}
+
+
+async def test_prometheus_and_loki_in_a_run(env, db):
+    actors, app = env
+    await add_connector(actors, "prometheus", PROM, {"token": "t0k"})
+    await add_connector(actors, "loki", LOKI, {"token": "t0k"})
+    key = await mapped_ticket(actors, {**PROM_INFRA, **LOKI_INFRA})
+    result = await run(app, db, actors, key)
+    alerts = step(result, "prometheus_alerts")["output"]
+    # the service's own alerts come first, the unrelated billing one last
+    assert alerts.index("KubePodCrashLooping") < alerts.index("DiskWillFillIn4Hours")
+    assert '"matches_service": true' in alerts
+    logs = step(result, "loki_query")
+    assert logs["output"].startswith('{namespace="shop",app="checkout-api"} |= "ERROR" over 60 min')
+    assert "PAYMENTS_API_URL" in logs["output"] and "INFO" not in logs["output"]
+    assert 'alert: "alertname": "KubePodCrashLooping"' in result["result"]
+    assert "loki: ERROR config" in result["result"], result["result"]
+
+
+async def test_prometheus_queries():
+    ctx = lambda: tool_ctx("prometheus", PROM, {"token": "t0k"}, PROM_INFRA)  # noqa: E731
+    out = await call(
+        ctx(),
+        "prometheus_query",
+        {"query": "sum(kube_pod_container_status_restarts_total{{{selector}}})"},
+    )
+    assert 'namespace=\\"shop\\",app=\\"checkout-api\\"' in out and '"value": "14"' in out
+    out = await call(ctx(), "prometheus_query", {"query": "series_flood"})
+    assert '"series": 45' in out and "first 30 of 45" in out
+    out = await call(
+        ctx(),
+        "prometheus_query_range",
+        {"query": "rate(http_errors{{{selector}}}[5m])", "minutes": 100000},
+    )
+    assert '"minutes": 1440' in out  # capped at max_range_hours (24h)
+    assert '"min": 0.001' in out and '"last": 0.97' in out and '"step_seconds": 361' in out
+    with pytest.raises(ToolError, match="parse error"):
+        await call(ctx(), "prometheus_query", {"query": "sum(up"})
+    with pytest.raises(ToolError, match="no Prometheus selector"):
+        await call(tool_ctx("prometheus", PROM, {}), "prometheus_query", {"query": "{{selector}}"})
+
+
+async def test_loki_queries():
+    ctx = lambda: tool_ctx("loki", LOKI, {"token": "t0k"}, LOKI_INFRA)  # noqa: E731
+    out = await call(ctx(), "loki_query", {"query": "", "minutes": 1, "limit": 3})
+    assert ": 3 lines (newest first)" in out and "[namespace=shop,app=checkout-api" in out
+    out = await call(ctx(), "loki_query", {"query": 'count_over_time({app="x"}[5m])'})
+    assert '"last": "38"' in out
+    with pytest.raises(ToolError, match="stream selector"):
+        await call(ctx(), "loki_query", {"query": "ERROR"})
+    with pytest.raises(ToolError, match="no Loki selector"):
+        await call(tool_ctx("loki", LOKI, {}), "loki_query", {"query": '|= "x"'})
+
+
+@pytest.mark.parametrize(
+    ("kind", "config", "text"),
+    [("prometheus", PROM, "Prometheus 2.55.0-fake; 12 targets"),
+     ("loki", LOKI, "Loki: 5 labels (app, container")],
+)  # fmt: skip
+async def test_prometheus_loki_connection_tests(kind, config, text):
+    ok, message = await check(kind, config, {"token": "t0k"})
+    assert ok and text in message
+    ok, message = await check(kind, {**config, "username": "u"}, {"token": "forbidden"})
+    assert not ok and "not allowed (403)" in message
