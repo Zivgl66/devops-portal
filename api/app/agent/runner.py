@@ -57,6 +57,15 @@ Reply at the end in markdown with exactly these sections:
 (numbered steps; give each a risk: low, medium or high)"""
 
 
+WRITES = """
+
+You can also propose changes: a pull request from your own branch (with the whole new content of \
+each file you change; read the file first), or a run of an allowlisted Jenkins job. Proposing \
+does not make the change: a person reviews and approves it on the ticket, unless the tool result \
+says it was made. Propose at most one change per problem, only when the evidence supports it, and \
+list what you proposed under "## Proposed fix". You can never merge anything."""
+
+
 @dataclass(frozen=True)
 class Limits:
     max_tool_calls: int = 15
@@ -250,11 +259,16 @@ async def run_agent(
         clusters = await _clusters(session, settings, infra, kube_transport)
         connectors = await _connectors(session, settings)
         ctx = ToolContext(session, ticket, service, infra, settings.ticket_prefix, assistant,
-                          clusters, connectors, transports or {}, run_id)  # fmt: skip
+                          clusters, connectors, transports or {}, run_id, settings)  # fmt: skip
         kinds = {k for k in connectors if k != "kubernetes"} | (
             {"kubernetes"} if clusters else set()
         )
-        tools = available(kinds)
+        writable = {
+            k for k, cs in connectors.items() if any(getattr(c.config, "allow_writes", False)
+                                                     for c in cs)
+        }  # fmt: skip
+        tools = available(kinds, writable)
+        system = SYSTEM + (WRITES if any(t.writes for t in tools) else "")
         definitions = [t.definition() for t in tools]
         messages: list[dict[str, Any]] = [{"role": "user", "content": _intro(ctx)}]
         model = assistant.settings.llm_model  # the llm connector's model, if it sets one
@@ -278,7 +292,7 @@ async def run_agent(
                 params: dict[str, Any] = {
                     "model": model,
                     "max_tokens": 16000,
-                    "system": SYSTEM,
+                    "system": system,
                     "messages": messages,
                 }
                 if assistant.settings.llm_effort:
@@ -354,8 +368,6 @@ async def _call(ctx: ToolContext, name: str, args: dict[str, Any]) -> tuple[str,
     try:
         if tool is None:
             raise ToolError(f"unknown tool {name!r}")
-        if tool.writes:
-            raise ToolError("write tools need approval and aren't available here")
         output, is_error = clean(await tool.run(ctx, args)), False
     except ToolError as exc:
         output, is_error = clean(f"error: {exc}"), True
@@ -371,7 +383,13 @@ async def _finish(session: AsyncSession, settings: Settings, run: AgentRun) -> N
            internal=True, touch=False)  # fmt: skip
     if run.status != "succeeded" or not run.result:
         return
-    header = f"**Diagnosis agent** (read-only, {run.tool_calls} tool calls)"
+    from app.models import AgentAction
+
+    proposed = await session.scalar(
+        select(func.count()).select_from(AgentAction).where(AgentAction.run_id == run.id)
+    )
+    mode = f"{proposed} proposed change(s)" if proposed else "read-only"
+    header = f"**Diagnosis agent** ({mode}, {run.tool_calls} tool calls)"
     session.add(
         Comment(
             ticket_id=ticket.id, author_id=None, internal=True, body=f"{header}\n\n{run.result}"

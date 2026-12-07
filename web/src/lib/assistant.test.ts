@@ -63,6 +63,21 @@ describe("formFields", () => {
     ]);
     expect(fields[0]).toMatchObject({ options: ["litellm", "anthropic"], help: "where" });
   });
+
+  it("edits string lists as comma-separated text and structured values as JSON", () => {
+    const fields = formFields({
+      properties: {
+        namespaces: { type: "array", items: { type: "string" } },
+        trigger_jobs: { type: "array", items: { $ref: "#/$defs/Trigger" } },
+        labels: { type: "object" },
+      },
+    });
+    expect(fields.map((f) => [f.key, f.kind, f.default])).toEqual([
+      ["namespaces", "list", []],
+      ["trigger_jobs", "json", []],
+      ["labels", "json", {}],
+    ]);
+  });
 });
 
 describe("groupConnectors", () => {

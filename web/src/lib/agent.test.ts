@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { describeStep, duration, isActive, parseSections, shareDraft, type AgentRun, type AgentStep } from "./agent";
+import {
+  actionLink,
+  describeStep,
+  duration,
+  isActive,
+  parseSections,
+  shareDraft,
+  type AgentAction,
+  type AgentRun,
+  type AgentStep,
+} from "./agent";
 
 const RESULT = `## Summary
 Pod \`checkout-api\` keeps crashing.
@@ -61,5 +71,24 @@ describe("agent helpers", () => {
     const run = { started_at: "2026-12-07T10:00:00Z", finished_at: "2026-12-07T10:01:05Z" } as AgentRun;
     expect(duration(run)).toBe("1m 5s");
     expect(duration({ ...run, started_at: null })).toBe("");
+  });
+});
+
+describe("proposed changes", () => {
+  it("links to the PR, or the Jenkins job, once it ran", () => {
+    const action = { result: null } as AgentAction;
+    expect(actionLink(action)).toBeNull();
+    expect(actionLink({ ...action, result: { pr_url: "https://bb/pr/1" } })).toEqual({
+      href: "https://bb/pr/1",
+      label: "Open pull request",
+    });
+    expect(actionLink({ ...action, result: { queue_url: "q", job_url: "https://j/job/x/" } })?.label).toBe(
+      "Open Jenkins job",
+    );
+  });
+
+  it("describes the write tools", () => {
+    const step = { kind: "tool_call", tool: "bitbucket_open_pr", input: { repo: "checkout-api" } } as unknown as AgentStep;
+    expect(describeStep(step)).toBe("Proposed a Bitbucket pull request: checkout-api");
   });
 });

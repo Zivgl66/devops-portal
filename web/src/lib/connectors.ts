@@ -14,6 +14,8 @@ export interface ConnectorRow {
 
 export interface JsonSchemaProperty {
   type?: string;
+  items?: { type?: string; $ref?: string };
+  anyOf?: unknown[];
   enum?: unknown[];
   default?: unknown;
   description?: string;
@@ -31,7 +33,14 @@ export interface ConnectorType {
 
 export type FormField =
   | { key: string; label: string; help?: string; kind: "enum"; options: string[]; default: unknown }
-  | { key: string; label: string; help?: string; kind: "string" | "number" | "boolean"; default: unknown };
+  | {
+      key: string;
+      label: string;
+      help?: string;
+      // list = strings, typed comma-separated; json = anything structured (edited as JSON)
+      kind: "string" | "number" | "boolean" | "list" | "json";
+      default: unknown;
+    };
 
 /** The form a connector type's JSON schema (from pydantic) describes, in declaration order. */
 export function formFields(schema: ConnectorType["schema"]): FormField[] {
@@ -40,6 +49,10 @@ export function formFields(schema: ConnectorType["schema"]): FormField[] {
     if (Array.isArray(p.enum)) return { ...base, kind: "enum", options: p.enum.map(String) };
     if (p.type === "boolean") return { ...base, kind: "boolean", default: p.default ?? false };
     if (p.type === "integer" || p.type === "number") return { ...base, kind: "number" };
+    if (p.type === "array" && p.items?.type === "string") return { ...base, kind: "list", default: p.default ?? [] };
+    if (p.type === "array" || p.type === "object" || p.anyOf || p.items?.$ref) {
+      return { ...base, kind: "json", default: p.default ?? (p.type === "array" ? [] : {}) };
+    }
     return { ...base, kind: "string" };
   });
 }

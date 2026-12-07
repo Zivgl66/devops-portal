@@ -108,28 +108,37 @@ CATALOG: list[Entry] = [
         "bitbucket",
         "Bitbucket Data Center",
         "source_control",
-        "planned",
+        "built",
         5,
-        "Your self-hosted Bitbucket Data Center (a recent version; REST 1.0 with HTTP access "
-        "tokens). Read repos and PRs; open a PR from the agent's own branch. Cloud later.",
-        read_tools=("get_file", "list_commits", "get_pull_request"),
-        write_tools=("open_pr",),
-        config=("base_url", "repos (project/repo allowlist, target branch)", "approvalMode"),
+        "Your self-hosted Bitbucket Data Center (REST 1.0, HTTP access token). The agent reads "
+        "files and commits in allowlisted repos and can propose a PR from its own portal-agent/ "
+        "branch; a person approves it (or a rule set to auto). It never merges.",
+        read_tools=("bitbucket_get_file", "bitbucket_list_commits"),
+        write_tools=("bitbucket_open_pr",),
+        config=("base_url", "verify_tls", "read_repos", "allow_writes", "write_repos", "max_files"),
         secrets=("token (HTTP access token)",),
     ),
     Entry(
         "azure_devops",
         "Azure DevOps / TFS",
         "source_control",
-        "planned",
+        "built",
         5,
-        "Azure DevOps Services or on-prem Azure DevOps Server / TFS: a collection URL (e.g. "
-        "https://tfs.example/tfs/DefaultCollection), project, PAT, and an api_version. Yours is "
-        "Azure DevOps Server 2019 Update 1 (2019 Update 1): api_version 5.1. Read repos; open a "
-        "PR from the agent's own branch.",
-        read_tools=("get_file", "list_commits", "get_pull_request"),
-        write_tools=("open_pr",),
-        config=("collection_url", "project", "api_version", "repos (allowlist)", "approvalMode"),
+        "On-prem Azure DevOps Server / TFS (or Services): a collection URL (e.g. "
+        "https://tfs.example/tfs/DefaultCollection), a PAT and api_version (5.1 for Azure DevOps "
+        "Server 2019, 2019 Update 1). Reads files and commits; proposes a PR from its own "
+        "portal-agent/ branch for a person to approve. It never merges.",
+        read_tools=("azure_devops_get_file", "azure_devops_list_commits"),
+        write_tools=("azure_devops_open_pr",),
+        config=(
+            "collection_url",
+            "verify_tls",
+            "api_version",
+            "read_repos",
+            "allow_writes",
+            "write_repos",
+            "max_files",
+        ),
         secrets=("pat",),
         notes=("PATs work on Azure DevOps Server 2019; NTLM/Kerberos is not needed.",),
     ),
@@ -141,10 +150,11 @@ CATALOG: list[Entry] = [
         "built",
         5,
         "Build results, pipeline stages and console tails (with the Nexus IQ report links). "
-        "Triggering allowlisted jobs comes with the approval flow.",
+        "Can propose a run of an allowlisted job with allowlisted parameter values; a person "
+        "approves it (or a rule set to auto) and can cancel it.",
         read_tools=("jenkins_build", "jenkins_console_tail"),
-        write_tools=("trigger_job",),
-        config=("base_url", "verify_tls", "read_jobs"),
+        write_tools=("jenkins_trigger",),
+        config=("base_url", "verify_tls", "read_jobs", "allow_writes", "trigger_jobs"),
         secrets=("user", "api_token"),
     ),
     Entry(

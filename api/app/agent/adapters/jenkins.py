@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.agent.actions import ApprovalMode, Proposal, WritesConfig, WriteSpec, write_tool
 from app.agent.core import (
     BUILDERS,
     HttpSource,
@@ -36,7 +37,20 @@ BUILD_TREE = (
 )
 
 
-class JenkinsConfig(BaseModel):
+class JenkinsTrigger(BaseModel):
+    """A job the agent may run, and the parameter values it may pass."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    job: str = Field(min_length=1, description="Job path glob, e.g. shop/*/deploy")
+    parameters: dict[str, list[str]] = Field(
+        default_factory=dict,
+        description='Allowed values per parameter; ["*"] = any value. Others are refused.',
+    )
+    approval_mode: ApprovalMode | None = Field(None, description="Overrides the connector's")
+
+
+class JenkinsConfig(WritesConfig):
     model_config = ConfigDict(extra="forbid")
 
     base_url: str = Field(description="Jenkins URL, e.g. https://jenkins.example")
@@ -44,6 +58,10 @@ class JenkinsConfig(BaseModel):
     read_jobs: list[str] = Field(
         default_factory=lambda: ["*"],
         description="Jobs the agent may read (globs over the job path, e.g. team/*)",
+    )
+    trigger_jobs: list[JenkinsTrigger] = Field(
+        default_factory=list,
+        description='Jobs it may run: [{"job": "shop/*", "parameters": {"ENV": ["staging"]}}]',
     )
 
 
@@ -164,16 +182,89 @@ async def test(_: Any, config: BaseModel, secrets: dict[str, str]) -> CheckResul
         await client.aclose()
 
 
+# --- write: run an allowlisted job --------------------------------------------------------------
+
+QUEUE_ID = re.compile(r"/queue/item/(\d+)")
+
+
+async def prepare_trigger(ctx: ToolContext, conn: Any, a: dict[str, Any]) -> Proposal:
+    config = conn.config
+    mapped = ctx.mapping("jenkins")
+    job = (a.get("job") or (mapped.job if mapped else "")).strip().strip("/")
+    if not job:
+        raise ToolError("which job? the service has no Jenkins mapping")
+    job_url(job)  # validates the path
+    rule = next((t for t in config.trigger_jobs if fnmatch(job, t.job)), None)
+    if rule is None:
+        allowed = ", ".join(t.job for t in config.trigger_jobs) or "none"
+        raise ToolError(f"job {job!r} is not in this connector's trigger allowlist ({allowed})")
+    params = a.get("parameters") or {}
+    if not isinstance(params, dict):
+        raise ToolError("parameters must be an object of name: value")
+    clean: dict[str, str] = {}
+    for name, value in params.items():
+        allowed = rule.parameters.get(name)
+        value = str(value)
+        if allowed is None:
+            raise ToolError(f"parameter {name!r} is not allowed for {job}")
+        if "*" not in allowed and value not in allowed:
+            raise ToolError(f"{name}={value!r} is not allowed (allowed: {', '.join(allowed)})")
+        clean[name] = value
+    shown = ", ".join(f"{k}={v}" for k, v in clean.items())
+    return Proposal(
+        target=f"job {job}",
+        summary=f"Run Jenkins job {job}" + (f" with {shown}" if shown else ""),
+        payload={"job": job, "parameters": clean},
+        approval_mode=rule.approval_mode or config.approval_mode,
+    )
+
+
+async def _crumb(client: HttpSource) -> dict[str, str]:
+    crumb = await client.get("/crumbIssuer/api/json", ok_404=True)
+    return {crumb["crumbRequestField"]: crumb["crumb"]} if crumb else {}
+
+
+async def execute_trigger(client: HttpSource, config: Any, pl: dict[str, Any]) -> dict[str, Any]:
+    path = job_url(pl["job"]) + ("/buildWithParameters" if pl["parameters"] else "/build")
+    resp = await client.request("POST", path, data=pl["parameters"] or None,
+                                headers=await _crumb(client), response=True)  # fmt: skip
+    location = resp.headers.get("location", "")
+    match = QUEUE_ID.search(location)
+    if not match:
+        raise ToolError(f"Jenkins accepted the run but returned no queue item ({location!r})")
+    return {"queue_id": int(match.group(1)), "queue_url": location,
+            "job_url": f"{client.base_url}{job_url(pl['job'])}/"}  # fmt: skip
+
+
+async def undo_trigger(client: HttpSource, config: Any, pl: dict, res: dict[str, Any]) -> str:
+    item = await client.get(f"/queue/item/{res['queue_id']}/api/json", ok_404=True)
+    build = ((item or {}).get("executable") or {}).get("url")
+    if build:
+        status = await client.get(f"{client.path_of(build).rstrip('/')}/api/json",
+                                  {"tree": "building,result"})  # fmt: skip
+        if not status.get("building"):
+            raise ToolError(f"the build already finished ({status.get('result')}); nothing to stop")
+        await client.request("POST", f"{client.path_of(build).rstrip('/')}/stop",
+                             headers=await _crumb(client))  # fmt: skip
+        return f"stopped build {build}"
+    if item is None or item.get("cancelled"):
+        return "the queued run was already gone"
+    await client.request("POST", "/queue/cancelItem", params={"id": res["queue_id"]},
+                         headers=await _crumb(client))  # fmt: skip
+    return f"cancelled queued run {res['queue_id']}"
+
+
 BUILDERS["jenkins"] = build
 
 TYPE = ConnectorType(
     name="jenkins",
     label="Jenkins",
     description="Build results, pipeline stages and console tails (with Nexus IQ report links) "
-    "for the diagnosis agent. A user + API token with Overall/Read and Job/Read.",
+    "for the diagnosis agent; with allow_writes, runs of allowlisted jobs. A user + API token "
+    "with Overall/Read and Job/Read (and Job/Build on the trigger_jobs).",
     config_model=JenkinsConfig,
     secret_fields=("user", "api_token"),
-    writes=False,
+    writes=True,
     test=test,
 )
 
@@ -202,5 +293,15 @@ TOOLS = [
         console_tail,
         connector_type="jenkins",
         label="Read the Jenkins console",
+    ),
+    write_tool(
+        "jenkins_trigger",
+        "Propose a run of an allowlisted Jenkins job with allowed parameter values (e.g. a "
+        "redeploy or a rebuild). A person approves it before it starts.",
+        schema({"job": {"type": "string", "description": "Job path; omit for the service's"},
+                "parameters": {"type": "object", "description": "Parameter name: value"},
+                "connector": connector_arg("Jenkins")}, []),
+        WriteSpec("jenkins", prepare_trigger, execute_trigger, undo_trigger),
+        label="Proposed a Jenkins run",
     ),
 ]  # fmt: skip

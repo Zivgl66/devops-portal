@@ -56,8 +56,13 @@ plan. Keep the phase status in README.md current.
 - Background jobs live in `app/worker.py`; each takes an advisory lock or `SKIP LOCKED`, so
   several workers are safe. Pass `now` into jobs (tests time-travel that way).
 - Diagnosis agent (`app/agent/`): tools live in `tools.py`, one per connector capability, and
-  every result goes through `redact.clean()`. Tools that change things set `writes=True` and stay
-  unavailable until the approval flow exists. Runs execute in the worker (`AgentPool`); tests
-  call `runner.run_agent` directly with the fake LLM and `fake_k8s` over an ASGI transport.
+  every result goes through `redact.clean()`. Tools that change things are built with
+  `actions.write_tool()` (a `WriteSpec`: prepare / execute / undo): calling one only records an
+  `AgentAction` proposal; it runs when a Contributor approves it (`/api/agent/actions/{id}/approve`,
+  in the API process) or at once if the connector's rule says `auto`. They're offered only when
+  the connector has `allow_writes`. PRs come only from `portal-agent/` branches; nothing merges
+  (`fake_ops` returns 403 on merge and tests assert no MERGE call). Runs execute in the worker
+  (`AgentPool`); tests call `runner.run_agent` directly with the fake LLM and `fake_k8s` /
+  `fake_ops` over ASGI transports.
 - `Ticket.updated_at` means human activity: it's set by `record()`. Use `touch=False` for
   bookkeeping events.

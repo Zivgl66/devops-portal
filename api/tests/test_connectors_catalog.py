@@ -28,9 +28,9 @@ def test_write_tools_only_where_planned():
     writers = {e.type: e.write_tools for e in CATALOG if e.write_tools}
     assert writers == {
         "jira": ("create_issue",),
-        "bitbucket": ("open_pr",),
-        "azure_devops": ("open_pr",),
-        "jenkins": ("trigger_job",),
+        "bitbucket": ("bitbucket_open_pr",),
+        "azure_devops": ("azure_devops_open_pr",),
+        "jenkins": ("jenkins_trigger",),
     }
 
 
@@ -49,4 +49,4 @@ async def test_catalog_endpoint_is_admin_only(actors):
     ai = next(c for c in data if c["key"] == "ai")
     assert [i["type"] for i in ai["items"]] == ["llm", "embeddings"]
     bitbucket = next(i for c in data for i in c["items"] if i["type"] == "bitbucket")
-    assert bitbucket["status"] == "planned" and bitbucket["phase"] == 5
+    assert bitbucket["status"] == "built" and bitbucket["phase"] == 5

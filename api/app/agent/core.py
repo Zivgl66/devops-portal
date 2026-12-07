@@ -86,6 +86,7 @@ class HttpSource:
         headers: dict[str, str] | None = None,
         text: bool = False,
         ok_404: bool = False,
+        response: bool = False,
     ) -> Any:
         clean = {k: v for k, v in (params or {}).items() if v not in (None, "")}
         try:
@@ -103,6 +104,8 @@ class HttpSource:
             raise SourceError(f"{self.name}: not found ({path})")
         if resp.status_code >= 400:
             raise SourceError(f"{self.name}: error {resp.status_code}: {resp.text[:300]}")
+        if response:
+            return resp
         if text:
             return resp.text
         if not resp.content:
@@ -117,6 +120,14 @@ class HttpSource:
 
     async def post(self, path: str, json: Any = None, **kw: Any) -> Any:
         return await self.request("POST", path, json=json, **kw)
+
+    def path_of(self, url: str) -> str:
+        """A URL the system returned (absolute or relative), as a path under base_url."""
+        if url.startswith(self.base_url):
+            return url[len(self.base_url) :] or "/"
+        if "://" in url:
+            raise SourceError(f"{self.name}: unexpected URL {url}")
+        return url if url.startswith("/") else "/" + url
 
 
 @dataclass
@@ -143,6 +154,7 @@ class ToolContext:
     connectors: dict[str, list["Resolved"]] = field(default_factory=dict)
     transports: dict[str, Any] = field(default_factory=dict)
     run_id: Any = None
+    settings: Any = None  # app.config.Settings (write actions read their caps from it)
     _clients: dict[str, Any] = field(default_factory=dict)
 
     # --- kubernetes (clusters are built up front: the namespace allowlist depends on them)

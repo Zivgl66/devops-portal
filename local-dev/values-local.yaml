@@ -67,6 +67,10 @@ connectors:
     type: jenkins
     config:
       base_url: http://fake-ops:8080/jenkins
+      allow_writes: true
+      trigger_jobs:
+        - job: "shop/*"
+          parameters: { ENV: [staging] }
     secretRef:
       name: fake-ops
       keys: { user: user, api_token: token }
@@ -108,6 +112,26 @@ connectors:
     secretRef:
       name: fake-ops
       keys: { user: user, password: token }
+  - name: bitbucket
+    type: bitbucket
+    config:
+      base_url: http://fake-ops:8080/bitbucket
+      allow_writes: true
+      write_repos:
+        - match: "SHOP/*"
+    secretRef:
+      name: fake-ops
+      keys: { token: token }
+  - name: azure-devops
+    type: azure_devops
+    config:
+      collection_url: http://fake-ops:8080/azure_devops/DefaultCollection
+      allow_writes: true
+      write_repos:
+        - match: "Shop/*"
+    secretRef:
+      name: fake-ops
+      keys: { pat: token }
 
 agent:
   kubernetes:

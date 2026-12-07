@@ -147,14 +147,15 @@ TOOLS += ADAPTER_TOOLS
 BY_NAME = {t.name: t for t in TOOLS}
 
 
-def available(connector_types: set[str], *, writes: bool = False) -> list[Tool]:
-    """Tools whose connector is configured; write tools only when `writes` (the agent's
-    write actions are switched on and the connector has an allowlist)."""
+def available(connector_types: set[str], writable: set[str] | None = None) -> list[Tool]:
+    """Tools whose connector is configured; write tools only for types that have a connector
+    with allow_writes on (they propose changes; see app/agent/actions.py)."""
+    writable = writable or set()
     return [
         t
         for t in TOOLS
-        if (writes or not t.writes)
-        and (t.connector_type is None or t.connector_type in connector_types)
+        if (t.connector_type is None or t.connector_type in connector_types)
+        and (not t.writes or t.connector_type in writable)
     ]
 
 

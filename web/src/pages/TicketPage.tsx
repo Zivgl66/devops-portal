@@ -382,6 +382,20 @@ function describeEvent(item: ActivityItem): ReactNode {
         </>
       );
     }
+    case "agent_action": {
+      const verb: Record<string, string> = {
+        proposed: "The diagnosis agent proposed",
+        done: item.actor ? `${who} approved` : "The portal ran",
+        failed: `${who} approved, but it failed:`,
+        rejected: `${who} rejected`,
+        undone: `${who} undid`,
+      };
+      return (
+        <>
+          {verb[String(d.status)] ?? `${who} updated`} change #{String(d.action)}: {b(d.summary)}
+        </>
+      );
+    }
     case "jira_unlinked":
       return <>{b(who)} unlinked Jira issue {b(d.key)}</>;
     case "jira_status_changed":

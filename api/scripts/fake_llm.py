@@ -338,7 +338,7 @@ def _agent(messages: list[dict[str, Any]], tools: list[dict[str, Any]]):
     names = {t["name"] for t in tools}
     intro = _text(messages[0]["content"]) if messages else ""
     done = _tool_results(messages)
-    for name, args in _plan(intro, done):
+    for name, args in _plan(intro, done) + _changes(intro, done, names):
         if name in names and name not in done:
             return _call(name, args)
     if not done:
@@ -374,8 +374,46 @@ def _agent(messages: list[dict[str, Any]], tools: list[dict[str, Any]]):
         else "low: limited data.",
         "## Proposed fix",
         "1. Fix the configuration named in the log line and roll out again (risk: low).",
+        *_proposed(done),
     ])  # fmt: skip
     return [{"type": "text", "text": text}], "end_turn"
+
+
+VALUES_PATH = "deploy/values.yaml"
+
+
+def _changes(intro: str, done: dict[str, str], names: set[str]) -> list[tuple[str, dict]]:
+    """When the agent may propose changes: a PR restoring PAYMENTS_API_URL (read the file
+    first), and a Jenkins run when the ticket asks for a redeploy."""
+    steps: list[tuple[str, dict]] = []
+    for kind in ("bitbucket", "azure_devops"):
+        if f"{kind}_open_pr" not in names or not re.search(rf"(^|; |: ){kind}:", intro, re.M):
+            continue
+        steps.append((f"{kind}_get_file", {"path": VALUES_PATH}))
+        current = done.get(f"{kind}_get_file", "").partition("\n---\n")[2]
+        if current and "PAYMENTS_API_URL" not in current:
+            fixed = current.replace(
+                "env:\n", "env:\n  PAYMENTS_API_URL: https://payments.internal.example/api\n", 1
+            )
+            steps.append((f"{kind}_open_pr", {
+                "title": "Restore PAYMENTS_API_URL for checkout-api",
+                "description": "Revision a1b2c3d dropped PAYMENTS_API_URL from the environment; "
+                               "checkout-api exits at startup without it. This puts it back.",
+                "changes": [{"path": VALUES_PATH, "content": fixed}],
+            }))  # fmt: skip
+        break
+    if "jenkins_trigger" in names and re.search(r"redeploy|rerun|re-run", intro, re.I):
+        steps.append(("jenkins_trigger", {"parameters": {"ENV": "staging"}}))
+    return steps
+
+
+def _proposed(done: dict[str, str]) -> list[str]:
+    lines = []
+    for tool in ("bitbucket_open_pr", "azure_devops_open_pr", "jenkins_trigger"):
+        out = done.get(tool, "")
+        if m := re.search(r"(Proposed change #\d+|Change #\d+ was made)", out):
+            lines.append(f"- {m.group(1)}: {tool.replace('_', ' ')} (needs approval if proposed).")
+    return lines
 
 
 def _usage(body: dict[str, Any], blocks: list[dict[str, Any]]) -> dict[str, int]:

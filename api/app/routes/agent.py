@@ -1,4 +1,5 @@
-"""The diagnosis agent on a ticket: start a run, watch its steps, cancel, rate, share. Team only.
+"""The diagnosis agent on a ticket: start a run, watch its steps, cancel, rate, share, and decide
+on the changes it proposed (approve, reject, undo). Team only.
 
 Admins also get the kill switch and a list of recent runs.
 """
@@ -11,9 +12,9 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.agent import runner
+from app.agent import actions, runner
 from app.auth.deps import AdminDep, ContributorDep, SessionDep
-from app.models import AgentRun, AgentStep, Ticket
+from app.models import AgentAction, AgentRun, AgentStep, Ticket
 from app.services import tickets as svc
 from app.services.tickets import ticket_key
 
@@ -29,6 +30,40 @@ class StepOut(BaseModel):
     is_error: bool
     duration_ms: int | None
     created_at: datetime
+
+
+class ActionOut(BaseModel):
+    id: uuid.UUID
+    number: int
+    connector: str
+    connector_type: str
+    tool: str
+    target: str
+    summary: str
+    payload: dict[str, Any]
+    status: str
+    approval_mode: str
+    result: dict[str, Any] | None
+    error: str | None
+    decided_by: str | None
+    decided_at: datetime | None
+    undone_by: str | None
+    undone_at: datetime | None
+    created_at: datetime
+    can_undo: bool
+
+
+def _action_out(a: AgentAction, settings: Any) -> ActionOut:
+    status = "expired" if actions.expired(a, settings) else a.status
+    spec = actions.SPECS.get(a.tool)
+    return ActionOut(
+        id=a.id, number=a.number, connector=a.connector, connector_type=a.connector_type,
+        tool=a.tool, target=a.target, summary=a.summary, payload=a.payload, status=status,
+        approval_mode=a.approval_mode, result=a.result, error=a.error,
+        decided_by=a.decided_by.display_name if a.decided_by else None, decided_at=a.decided_at,
+        undone_by=a.undone_by.display_name if a.undone_by else None, undone_at=a.undone_at,
+        created_at=a.created_at, can_undo=status == "done" and bool(spec and spec.undo),
+    )  # fmt: skip
 
 
 class RunOut(BaseModel):
@@ -49,6 +84,7 @@ class RunOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     steps: list[StepOut] = []
+    actions: list[ActionOut] = []
 
 
 class AgentState(BaseModel):
@@ -57,7 +93,12 @@ class AgentState(BaseModel):
     runs: list[RunOut]
 
 
-def _run_out(run: AgentRun, prefix: str, steps: list[AgentStep] | None = None) -> RunOut:
+def _run_out(
+    run: AgentRun,
+    prefix: str,
+    steps: list[AgentStep] | None = None,
+    acts: list[ActionOut] | None = None,
+) -> RunOut:
     return RunOut(
         id=run.id,
         ticket=ticket_key(prefix, run.ticket.number),
@@ -76,6 +117,7 @@ def _run_out(run: AgentRun, prefix: str, steps: list[AgentStep] | None = None) -
         started_at=run.started_at,
         finished_at=run.finished_at,
         steps=[StepOut.model_validate(s, from_attributes=True) for s in steps or []],
+        actions=acts or [],
     )
 
 
@@ -117,11 +159,23 @@ async def _state(request: Request, session: SessionDep, ticket: Ticket) -> Agent
             select(AgentStep).where(AgentStep.run_id.in_(steps)).order_by(AgentStep.seq)
         ):
             steps[s.run_id].append(s)
+    acts: dict[uuid.UUID, list[ActionOut]] = {r.id: [] for r in runs}
+    if runs:
+        settings = request.app.state.settings
+        for a in (
+            await session.scalars(
+                select(AgentAction)
+                .where(AgentAction.run_id.in_(acts))
+                .order_by(AgentAction.number)
+                .execution_options(populate_existing=True)
+            )
+        ).unique():
+            acts[a.run_id].append(_action_out(a, settings))
     assistant = await request.app.state.runtime.get_assistant(session)
     return AgentState(
         enabled=await runner.agent_enabled(session),
         llm_configured=assistant.client is not None,
-        runs=[_run_out(r, prefix, steps[r.id]) for r in runs],
+        runs=[_run_out(r, prefix, steps[r.id], acts[r.id]) for r in runs],
     )
 
 
@@ -207,6 +261,69 @@ async def share_run(
     run = await _run(session, run_id)
     run.shared_comment_id = comment.id
     await session.commit()
+    return await _state(request, session, ticket)
+
+
+# --- proposed changes ---------------------------------------------------------------------------
+
+
+async def _action(
+    session: SessionDep, action_id: uuid.UUID, user: Any
+) -> tuple[AgentAction, Ticket]:
+    action = await session.get(AgentAction, action_id, populate_existing=True)
+    if action is None:
+        raise HTTPException(404, "change not found")
+    run = await _run(session, action.run_id)
+    return action, await _ticket(session, str(run.ticket.number), user)
+
+
+def _transports(request: Request) -> dict[str, Any]:
+    return getattr(request.app.state, "agent_transports", None) or {}
+
+
+@router.post("/agent/actions/{action_id}/approve")
+async def approve_action(
+    action_id: uuid.UUID, request: Request, user: ContributorDep, session: SessionDep
+) -> AgentState:
+    """Approve a proposed change: it runs now, in this request, and ends done or failed."""
+    settings = request.app.state.settings
+    action, ticket = await _action(session, action_id, user)
+    if actions.expired(action, settings):
+        raise HTTPException(409, "this proposal expired; run the diagnosis again")
+    if action.status != "proposed":
+        raise HTTPException(409, f"this change is already {action.status}")
+    try:
+        await actions.execute(session, settings, action, user.id, _transports(request))
+    except actions.ActionError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+    return await _state(request, session, ticket)
+
+
+@router.post("/agent/actions/{action_id}/reject")
+async def reject_action(
+    action_id: uuid.UUID, request: Request, user: ContributorDep, session: SessionDep
+) -> AgentState:
+    action, ticket = await _action(session, action_id, user)
+    if action.status != "proposed":
+        raise HTTPException(409, f"this change is already {action.status}")
+    await actions.reject(session, action, user.id)
+    return await _state(request, session, ticket)
+
+
+@router.post("/agent/actions/{action_id}/undo")
+async def undo_action(
+    action_id: uuid.UUID, request: Request, user: ContributorDep, session: SessionDep
+) -> AgentState:
+    """Decline/abandon the pull request and delete the agent's branch, or cancel the Jenkins
+    run. Merged pull requests are not reverted."""
+    settings = request.app.state.settings
+    action, ticket = await _action(session, action_id, user)
+    if action.status != "done":
+        raise HTTPException(409, "only a change that was made can be undone")
+    try:
+        await actions.undo(session, settings, action, user.id, _transports(request))
+    except actions.ActionError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
     return await _state(request, session, ticket)
 
 

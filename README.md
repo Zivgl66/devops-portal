@@ -21,8 +21,12 @@ team: problems, bugs, feature requests and new services. The plan, decisions and
 - **Phase 5 (in progress):** the diagnosis agent. Slice 1: the agent loop in the worker, the
   read-only Kubernetes connector, service "where it runs" mappings, the Diagnosis card on tickets
   (live steps, internal-note result, rating, share with the requester), auto-run per ticket type
-  and an admin kill switch. Next: Argo CD, Jenkins, Prometheus/Loki, Elasticsearch,
-  CloudWatch/AWS, Nexus IQ CVE triage, then approved write actions.
+  and an admin kill switch. Then read-only connectors for Argo CD, Jenkins, Prometheus, Loki,
+  Elasticsearch, CloudWatch and AWS, Nexus IQ CVE triage (developer / DevOps / security), and
+  write actions: PRs in Bitbucket Data Center and Azure DevOps Server 2019 and Jenkins runs, each
+  proposed by the agent and run only after a Contributor approves it (or `approval_mode: auto`
+  per connector/repo/job), with undo. Fake versions of every system (`api/scripts/fake_ops.py`)
+  run in compose and kind; no real credentials are configured yet.
 
 ## Run it locally
 

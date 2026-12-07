@@ -13,6 +13,7 @@ PAYMENTS_API_URL setting; its image also carries a vulnerable library that Nexus
     /elasticsearch  the same log as Elasticsearch documents (index logs-shop-*)
     /aws        CloudWatch Logs (Logs Insights) over boto3's JSON protocol
     /nexus_iq   Nexus IQ (checkout-api's build report: jackson, openssl, log4j...)
+    /bitbucket, /azure_devops   repos SHOP/checkout-api and Shop/checkout-api (PRs, no merges)
     ...         (more systems are mounted below as they are built)
 
 Any bearer token / basic password is accepted except "forbidden" (403).
@@ -21,7 +22,7 @@ Any bearer token / basic password is accepted except "forbidden" (403).
 import base64
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
 app = FastAPI(title="fake ops systems")
@@ -493,6 +494,376 @@ async def iq_remediation(app_id: str, request: Request, stageId: str = "build", 
 
 
 app.mount("/nexus_iq", nexus)
+
+
+# --- writes: shared state (tests reset it; nothing ever merges) -----------------------------
+
+VALUES_YAML = """image:
+  repository: registry.example/shop/checkout-api
+  tag: a1b2c3d
+env:
+  DATABASE_URL: postgres://checkout@db:5432/checkout
+  PAYMENTS_TIMEOUT: 5s
+"""
+STATE: dict[str, Any] = {}
+
+
+def reset() -> None:
+    STATE.clear()
+    STATE.update({
+        "calls": [],  # (system, method, path) of every write
+        "bb_branches": {"main": {"commit": BAD_REV, "files": {"deploy/values.yaml": VALUES_YAML}}},
+        "bb_prs": {},
+        "az_branches": {"main": {"commit": BAD_REV, "files": {"deploy/values.yaml": VALUES_YAML}}},
+        "az_prs": {},
+        "queue": {},
+    })  # fmt: skip
+
+
+reset()
+
+
+def _sha(*parts: Any) -> str:
+    import hashlib
+
+    return hashlib.sha1(repr(parts).encode()).hexdigest()
+
+
+# --- Bitbucket Data Center ------------------------------------------------------------------
+
+bitbucket = FastAPI()
+BB = "/rest/api/1.0/projects/{p}/repos/{r}"
+BB_URL = "https://bitbucket.example"
+
+
+def _bb_repo(p: str, r: str) -> None:
+    if (p, r) != ("SHOP", "checkout-api"):
+        raise HTTPException(404, {"errors": [{"message": f"Repository {p}/{r} does not exist."}]})
+
+
+def _bb_branch(at: str | None) -> dict[str, Any]:
+    name = (at or "main").removeprefix("refs/heads/")
+    if name not in STATE["bb_branches"]:
+        raise HTTPException(404, {"errors": [{"message": f"Branch {name} does not exist"}]})
+    return STATE["bb_branches"][name]
+
+
+@bitbucket.get("/rest/api/1.0/application-properties")
+async def bb_props(authorization: str | None = Header(None)) -> dict[str, Any]:
+    auth(authorization)
+    return {"version": "8.19.1", "displayName": "Bitbucket"}
+
+
+@bitbucket.get("/rest/api/1.0/repos")
+async def bb_repos(authorization: str | None = Header(None)) -> dict[str, Any]:
+    auth(authorization)
+    return {"values": [{"slug": "checkout-api", "project": {"key": "SHOP"}},
+                       {"slug": "cart-api", "project": {"key": "SHOP"}}]}  # fmt: skip
+
+
+@bitbucket.get(BB + "/raw/{path:path}", response_class=PlainTextResponse)
+async def bb_raw(p: str, r: str, path: str, at: str | None = None,
+                 authorization: str | None = Header(None)) -> str:  # fmt: skip
+    auth(authorization)
+    _bb_repo(p, r)
+    files = _bb_branch(at)["files"]
+    if path not in files:
+        raise HTTPException(404, {"errors": [{"message": f"The path {path} does not exist"}]})
+    return files[path]
+
+
+@bitbucket.get(BB + "/commits")
+async def bb_commits(p: str, r: str, authorization: str | None = Header(None)) -> dict:
+    auth(authorization)
+    _bb_repo(p, r)
+    return {"values": [
+        {"id": BAD_REV, "displayId": BAD_REV[:11], "author": {"name": "Sam Shipper"},
+         "authorTimestamp": 1765100700000,
+         "message": "Read payments settings from vault (drop PAYMENTS_API_URL from env)"},
+        {"id": GOOD_REV, "displayId": GOOD_REV[:11], "author": {"name": "Dana Dev"},
+         "authorTimestamp": 1765034000000, "message": "Bump checkout timeout to 5s"}]}  # fmt: skip
+
+
+@bitbucket.get(BB + "/branches/default")
+async def bb_default(p: str, r: str, authorization: str | None = Header(None)) -> dict:
+    auth(authorization)
+    _bb_repo(p, r)
+    return {"id": "refs/heads/main", "displayId": "main"}
+
+
+@bitbucket.get(BB + "/branches")
+async def bb_branches(p: str, r: str, filterText: str = "",  # noqa: N803
+                      authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    _bb_repo(p, r)
+    return {"values": [{"id": f"refs/heads/{n}", "displayId": n, "latestCommit": b["commit"]}
+                       for n, b in STATE["bb_branches"].items() if filterText in n]}  # fmt: skip
+
+
+@bitbucket.post("/rest/branch-utils/1.0/projects/{p}/repos/{r}/branches")
+async def bb_create_branch(p: str, r: str, request: Request,
+                           authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    _bb_repo(p, r)
+    body = await request.json()
+    STATE["calls"].append(("bitbucket", "create-branch", body["name"]))
+    if body["name"] in STATE["bb_branches"]:
+        raise HTTPException(409, {"errors": [{"message": "Branch already exists"}]})
+    source = next(b for b in STATE["bb_branches"].values() if b["commit"] == body["startPoint"])
+    STATE["bb_branches"][body["name"]] = {"commit": body["startPoint"],
+                                          "files": dict(source["files"])}  # fmt: skip
+    return {"displayId": body["name"], "latestCommit": body["startPoint"]}
+
+
+@bitbucket.delete("/rest/branch-utils/1.0/projects/{p}/repos/{r}/branches")
+async def bb_delete_branch(p: str, r: str, request: Request,
+                           authorization: str | None = Header(None)) -> None:  # fmt: skip
+    auth(authorization)
+    name = (await request.json())["name"].removeprefix("refs/heads/")
+    STATE["calls"].append(("bitbucket", "delete-branch", name))
+    STATE["bb_branches"].pop(name, None)
+
+
+@bitbucket.put(BB + "/browse/{path:path}")
+async def bb_edit(p: str, r: str, path: str, request: Request,
+                  authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    _bb_repo(p, r)
+    form = await request.form()
+    branch = _bb_branch(str(form["branch"]))
+    if str(form["branch"]) == "main":
+        raise HTTPException(403, {"errors": [{"message": "main is protected"}]})
+    if path in branch["files"] and form.get("sourceCommitId") != branch["commit"]:
+        raise HTTPException(409, {"errors": [{"message": "sourceCommitId is out of date"}]})
+    content = await form["content"].read()
+    branch["files"][path] = content.decode()
+    branch["commit"] = _sha(branch["commit"], path, content)
+    STATE["calls"].append(("bitbucket", "commit", f"{form['branch']}:{path}"))
+    return {"id": branch["commit"], "message": str(form["message"])}
+
+
+@bitbucket.post(BB + "/pull-requests")
+async def bb_open_pr(p: str, r: str, request: Request,
+                     authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    body = await request.json()
+    pr_id = len(STATE["bb_prs"]) + 1
+    pr = {"id": pr_id, "version": 0, "state": "OPEN", "title": body["title"],
+          "description": body["description"], "fromRef": body["fromRef"], "toRef": body["toRef"],
+          "links": {"self": [{"href": f"{BB_URL}/projects/{p}/repos/{r}/pull-requests/{pr_id}"}]},
+          }  # fmt: skip
+    STATE["bb_prs"][pr_id] = pr
+    STATE["calls"].append(("bitbucket", "open-pr", pr_id))
+    return pr
+
+
+@bitbucket.get(BB + "/pull-requests/{pr_id}")
+async def bb_pr(p: str, r: str, pr_id: int, authorization: str | None = Header(None)) -> dict:
+    auth(authorization)
+    return STATE["bb_prs"][pr_id]
+
+
+@bitbucket.post(BB + "/pull-requests/{pr_id}/decline")
+async def bb_decline(p: str, r: str, pr_id: int, version: int,
+                     authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    pr = STATE["bb_prs"][pr_id]
+    if version != pr["version"]:
+        raise HTTPException(409, "stale version")
+    pr["state"], pr["version"] = "DECLINED", pr["version"] + 1
+    STATE["calls"].append(("bitbucket", "decline", pr_id))
+    return pr
+
+
+@bitbucket.post(BB + "/pull-requests/{pr_id}/merge")
+async def bb_merge(p: str, r: str, pr_id: int) -> None:
+    STATE["calls"].append(("bitbucket", "MERGE", pr_id))  # the agent must never get here
+    raise HTTPException(403, "merging is not allowed")
+
+
+app.mount("/bitbucket", bitbucket)
+
+
+# --- Azure DevOps Server 2019 (api-version 5.1) ---------------------------------------------
+
+azure = FastAPI()
+AZ = "/{collection}/{project}/_apis/git/repositories/{repo}"
+
+
+def _az(project: str, repo: str, api_version: str | None) -> None:
+    if api_version != "5.1":
+        raise HTTPException(400, {"message": f"api-version {api_version} is not supported"})
+    if (project, repo) != ("Shop", "checkout-api"):
+        raise HTTPException(404, {"message": f"TF401019: repository {repo} does not exist"})
+
+
+@azure.get("/{collection}/_apis/projects")
+async def az_projects(collection: str, api_version: str | None = Query(None, alias="api-version"),
+                      authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    return {"count": 2, "value": [{"name": "Shop"}, {"name": "Platform"}]}
+
+
+@azure.get(AZ)
+async def az_repo(collection: str, project: str, repo: str,
+                  api_version: str | None = Query(None, alias="api-version"),
+                  authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    _az(project, repo, api_version)
+    return {"id": "9a8b7c6d", "name": repo, "defaultBranch": "refs/heads/main"}
+
+
+@azure.get(AZ + "/refs")
+async def az_refs(collection: str, project: str, repo: str, filter: str = "",  # noqa: A002
+                  api_version: str | None = Query(None, alias="api-version"),
+                  authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    _az(project, repo, api_version)
+    return {"value": [{"name": f"refs/heads/{n}", "objectId": b["commit"]}
+                      for n, b in STATE["az_branches"].items()
+                      if f"heads/{n}".startswith(filter)]}  # fmt: skip
+
+
+@azure.post(AZ + "/refs")
+async def az_update_refs(collection: str, project: str, repo: str, request: Request,
+                         api_version: str | None = Query(None, alias="api-version"),
+                         authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    _az(project, repo, api_version)
+    for u in await request.json():
+        name = u["name"].removeprefix("refs/heads/")
+        if u["newObjectId"] == "0" * 40:
+            STATE["az_branches"].pop(name, None)
+            STATE["calls"].append(("azure_devops", "delete-branch", name))
+    return {"value": []}
+
+
+@azure.get(AZ + "/items")
+async def az_item(collection: str, project: str, repo: str, path: str,
+                  api_version: str | None = Query(None, alias="api-version"),
+                  version: str | None = Query(None, alias="versionDescriptor.version"),
+                  authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    _az(project, repo, api_version)
+    branch = next((b for n, b in STATE["az_branches"].items() if version in (None, n, b["commit"])),
+                  None)  # fmt: skip
+    files = (branch or {}).get("files", {})
+    if path.lstrip("/") not in files:
+        raise HTTPException(404, {"message": f"TF401174: The item {path} could not be found"})
+    return {"path": path, "content": files[path.lstrip("/")]}
+
+
+@azure.get(AZ + "/commits")
+async def az_commits(collection: str, project: str, repo: str,
+                     api_version: str | None = Query(None, alias="api-version"),
+                     authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    _az(project, repo, api_version)
+    return {"value": [{"commitId": BAD_REV, "author": {"name": "Sam Shipper",
+                                                       "date": "2026-12-07T09:45:00Z"},
+                       "comment": "Read payments settings from vault"}]}  # fmt: skip
+
+
+@azure.post(AZ + "/pushes")
+async def az_push(collection: str, project: str, repo: str, request: Request,
+                  api_version: str | None = Query(None, alias="api-version"),
+                  authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    _az(project, repo, api_version)
+    body = await request.json()
+    ref = body["refUpdates"][0]
+    name = ref["name"].removeprefix("refs/heads/")
+    if name in STATE["az_branches"] or name == "main":
+        raise HTTPException(409, {"message": "TF401028: the reference has already been updated"})
+    source = next(b for b in STATE["az_branches"].values() if b["commit"] == ref["oldObjectId"])
+    files = dict(source["files"])
+    for change in body["commits"][0]["changes"]:
+        path = change["item"]["path"].lstrip("/")
+        if (change["changeType"] == "edit") != (path in files):
+            raise HTTPException(400, {"message": f"TF401016: wrong changeType for {path}"})
+        files[path] = change["newContent"]["content"]
+    commit = _sha(ref["oldObjectId"], files)
+    STATE["az_branches"][name] = {"commit": commit, "files": files}
+    STATE["calls"].append(("azure_devops", "push", name))
+    return {"pushId": 7, "commits": [{"commitId": commit}], "refUpdates": [ref]}
+
+
+@azure.post(AZ + "/pullrequests")
+async def az_open_pr(collection: str, project: str, repo: str, request: Request,
+                     api_version: str | None = Query(None, alias="api-version"),
+                     authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    _az(project, repo, api_version)
+    body = await request.json()
+    pr_id = 100 + len(STATE["az_prs"])
+    STATE["az_prs"][pr_id] = {"pullRequestId": pr_id, "status": "active", **body}
+    STATE["calls"].append(("azure_devops", "open-pr", pr_id))
+    return STATE["az_prs"][pr_id]
+
+
+@azure.get(AZ + "/pullrequests/{pr_id}")
+async def az_pr(collection: str, project: str, repo: str, pr_id: int,
+                authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    return STATE["az_prs"][pr_id]
+
+
+@azure.patch(AZ + "/pullrequests/{pr_id}")
+async def az_update_pr(collection: str, project: str, repo: str, pr_id: int, request: Request,
+                       authorization: str | None = Header(None)) -> dict:  # fmt: skip
+    auth(authorization)
+    body = await request.json()
+    if body.get("status") == "completed":
+        STATE["calls"].append(("azure_devops", "MERGE", pr_id))  # never expected
+        raise HTTPException(403, "completing is not allowed")
+    STATE["az_prs"][pr_id].update(body)
+    STATE["calls"].append(("azure_devops", body.get("status", "update"), pr_id))
+    return STATE["az_prs"][pr_id]
+
+
+app.mount("/azure_devops", azure)
+
+
+# --- Jenkins: job runs ----------------------------------------------------------------------
+
+
+@jenkins.get("/crumbIssuer/api/json")
+async def jenkins_crumb(authorization: str | None = Header(None)) -> dict:
+    auth(authorization)
+    return {"crumbRequestField": "Jenkins-Crumb", "crumb": "c0ffee"}
+
+
+@jenkins.post("/job/{a}/job/{b}/job/{c}/buildWithParameters")
+@jenkins.post("/job/{a}/job/{b}/job/{c}/build")
+async def jenkins_run(a: str, b: str, c: str, request: Request,
+                      authorization: str | None = Header(None)) -> Any:  # fmt: skip
+    from fastapi.responses import Response
+
+    auth(authorization)
+    if request.headers.get("jenkins-crumb") != "c0ffee":
+        raise HTTPException(403, "No valid crumb was included in the request")
+    form = dict(await request.form())
+    item = 500 + len(STATE["queue"])
+    STATE["queue"][item] = {"job": f"{a}/{b}/{c}", "parameters": form, "cancelled": False}
+    STATE["calls"].append(("jenkins", "run", f"{a}/{b}/{c}", form))
+    location = f"https://jenkins.example/queue/item/{item}/"
+    return Response(status_code=201, headers={"Location": location})
+
+
+@jenkins.get("/queue/item/{item}/api/json")
+async def jenkins_queue(item: int, authorization: str | None = Header(None)) -> dict:
+    auth(authorization)
+    if item not in STATE["queue"]:
+        raise HTTPException(404, "Not Found")
+    return {"id": item, "cancelled": STATE["queue"][item]["cancelled"], "executable": None}
+
+
+@jenkins.post("/queue/cancelItem")
+async def jenkins_cancel(id: int, request: Request,  # noqa: A002
+                         authorization: str | None = Header(None)) -> None:  # fmt: skip
+    auth(authorization)
+    STATE["queue"][id]["cancelled"] = True
+    STATE["calls"].append(("jenkins", "cancel", id))
 
 
 # --- CloudWatch Logs (the awsJson1.1 protocol boto3 speaks; endpoint_url .../aws) -------------

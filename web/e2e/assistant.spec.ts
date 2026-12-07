@@ -78,7 +78,7 @@ test("admins see connectors and can test them", async ({ page }) => {
   await signInAs(page, "Ada Admin");
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Connectors" }).click();
   const list = page.getByTestId("connectors");
-  await expect(list.getByText("Managed in Git")).toHaveCount(9); // llm, cluster, and (fake_ops) Argo CD, Jenkins, Prometheus, Loki, ES, CloudWatch, IQ
+  await expect(list.getByText("Managed in Git")).toHaveCount(11); // llm, cluster, and (fake_ops) Argo CD, Jenkins, Prometheus, Loki, ES, CloudWatch, IQ, Bitbucket, Azure DevOps
   await expect(list.getByText("In use").first()).toBeVisible();
   for (const button of await list.getByRole("button", { name: "Test connection" }).all()) await button.click();
   await expect(page.getByTestId("test-llm")).toContainText("Connection OK", { timeout: 20_000 });
@@ -90,13 +90,15 @@ test("admins see connectors and can test them", async ({ page }) => {
   await expect(page.getByTestId("test-elasticsearch")).toContainText("8.15.0", { timeout: 20_000 });
   await expect(page.getByTestId("test-cloudwatch")).toContainText("2 of the first 3 log groups", { timeout: 20_000 });
   await expect(page.getByTestId("test-nexus-iq")).toContainText("2 of 2 applications", { timeout: 20_000 });
+  await expect(page.getByTestId("test-bitbucket")).toContainText("Bitbucket 8.19.1", { timeout: 20_000 });
+  await expect(page.getByTestId("test-azure-devops")).toContainText("api 5.1", { timeout: 20_000 });
   // no Edit/Delete for a Git-managed connector
   await expect(list.getByRole("button", { name: "Edit" })).toHaveCount(0);
-  // the whole map is visible, grouped by kind; planned types are disabled cards
+  // the whole map is visible, grouped by kind
   const source = page.getByTestId("category-source_control");
   await expect(source.getByRole("heading", { name: "Source control" })).toBeVisible();
-  await expect(source.getByTestId("type-azure_devops")).toContainText("Planned (Phase 5)");
-  await expect(source.getByTestId("type-bitbucket")).toContainText("open_pr · write");
+  await expect(source.getByTestId("type-azure_devops")).toContainText("Add another");
+  await expect(source.getByTestId("type-bitbucket")).toContainText("Add another");
   await expect(page.getByTestId("type-embeddings").getByRole("button", { name: /Add Embedding model/ })).toBeVisible();
 });
 

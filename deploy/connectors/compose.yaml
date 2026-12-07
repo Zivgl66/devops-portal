@@ -58,6 +58,11 @@ spec:
   type: jenkins
   config:
     base_url: http://fake-ops:8080/jenkins
+    # the agent may propose runs of these jobs; a person approves each one
+    allow_writes: true
+    trigger_jobs:
+      - job: "shop/*"
+        parameters: { ENV: [staging] }
   secretRef:
     name: fake-ops
     keys: { user: user, api_token: token }
@@ -129,3 +134,36 @@ spec:
   secretRef:
     name: fake-ops
     keys: { user: user, password: token }
+---
+# Bitbucket Data Center for the agent: scripts/fake_ops.py. It may propose PRs in SHOP repos
+# (from its own portal-agent/ branch); every one waits for a person's approval.
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: bitbucket
+spec:
+  type: bitbucket
+  config:
+    base_url: http://fake-ops:8080/bitbucket
+    allow_writes: true
+    write_repos:
+      - match: "SHOP/*"
+  secretRef:
+    name: fake-ops
+    keys: { token: token }
+---
+# Azure DevOps Server 2019 for the agent: scripts/fake_ops.py.
+apiVersion: portal.devops/v1alpha1
+kind: Connector
+metadata:
+  name: azure-devops
+spec:
+  type: azure_devops
+  config:
+    collection_url: http://fake-ops:8080/azure_devops/DefaultCollection
+    allow_writes: true
+    write_repos:
+      - match: "Shop/*"
+  secretRef:
+    name: fake-ops
+    keys: { pat: token }

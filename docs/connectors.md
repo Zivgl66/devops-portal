@@ -15,10 +15,22 @@ hard-coded settings. This page lists all of them, built and planned. The same li
 **Status**: **built** = configurable now · **settings** = works today through `PORTAL_*`
 settings and becomes a connector next · **planned** = not built yet (the phase is in PLAN.md).
 
-**Write tools** change something outside the portal. They are off unless the connector enables
-them, only touch allowlisted repos/jobs, and follow `approvalMode`: `required` (default: a
-Contributor approves each action on the ticket) or `auto` (runs at once, with undo/cancel where
-possible). Set per connector, per action and per repo/job; the most specific setting wins.
+**Write tools** change something outside the portal. They are off unless the connector sets
+`allow_writes: true`, only touch allowlisted repos/jobs, and follow `approval_mode`:
+
+- `required` (default): the agent's call only **records a proposal**, shown on the ticket's
+  Diagnosis card to the team ( summary, branch, file contents or job parameters). Nothing is created,
+  pushed or triggered until a Contributor clicks **Approve**; **Reject** drops it. Proposals
+  expire after `PORTAL_AGENT_ACTION_TTL_HOURS` (24).
+- `auto`: it runs at once and shows on the card the same way, with **Undo**.
+
+Set it per connector, and override it per repo/job rule (`write_repos[].approval_mode`,
+`trigger_jobs[].approval_mode`); the most specific wins. In both modes: PRs come only from the
+agent's own `portal-agent/` branch, it never merges, at most `PORTAL_AGENT_MAX_ACTIONS_PER_RUN`
+(3) proposals per run and `PORTAL_AGENT_MAX_ACTIONS_PER_HOUR` (20) overall, the kill switch blocks
+approvals too, the connector is re-read at approval time (turning `allow_writes` off stops
+pending proposals), and every proposal, decision and undo is on the ticket's timeline with who
+made it.
 
 | Category | Type | Status | Read tools | Write tools |
 |---|---|---|---|---|
@@ -26,9 +38,9 @@ possible). Set per connector, per action and per repo/job; the most specific set
 | AI | `embeddings` | built (Phase 4) | – | – |
 | Ticketing | `jira` | settings (Phase 2) | get_issue | create_issue (a person's click) |
 | Notifications | `email` | settings (Phase 2) | – | – |
-| Source control | `bitbucket` | planned (Phase 5) | get_file, list_commits, get_pull_request | open_pr |
-| Source control | `azure_devops` | planned (Phase 5) | get_file, list_commits, get_pull_request | open_pr |
-| CI/CD | `jenkins` | **built** (read) | jenkins_build, jenkins_console_tail | trigger_job (next) |
+| Source control | `bitbucket` | **built** | bitbucket_get_file, bitbucket_list_commits | bitbucket_open_pr |
+| Source control | `azure_devops` | **built** | azure_devops_get_file, azure_devops_list_commits | azure_devops_open_pr |
+| CI/CD | `jenkins` | **built** | jenkins_build, jenkins_console_tail | jenkins_trigger |
 | CI/CD | `argocd` | **built** | argocd_app_status | – |
 | Observability | `prometheus` | **built** | prometheus_query, prometheus_query_range, prometheus_alerts | – |
 | Observability | `loki` | **built** | loki_query | – |
@@ -110,50 +122,73 @@ Today: `PORTAL_EMAIL_BACKEND`, `PORTAL_EMAIL_FROM`, `PORTAL_SMTP_*` (docs/integr
 
 ## Source control
 
-### `bitbucket`: Bitbucket Data Center (planned, Phase 5)
+### `bitbucket`: Bitbucket Data Center (built)
 
-Your self-hosted **Bitbucket Data Center** first (a recent version, exact one to confirm; REST
-API 1.0 with HTTP access tokens); Bitbucket Cloud later.
+Your self-hosted **Bitbucket Data Center** (REST API 1.0, HTTP access tokens). Cloud later.
 
-- **Read:** `get_file`, `list_commits`, `get_pull_request`
-- **Write:** `open_pr`: from a branch the agent creates (`portal/<ticket-key>-...`), with the
-  ticket key and a link back in the description. Never merges, never pushes to protected or
-  default branches.
-- **Config:** `base_url`, `repos` (allowlist of `PROJECT/repo` with the target branch),
-  `approvalMode` (per connector / action / repo)
-- **Secrets:** `token`: an HTTP access token (project or repo scoped) or a service account's
-  personal access token with repository write
+| Tool | What it does |
+| --- | --- |
+| `bitbucket_get_file` | reads a file (default branch or a ref) in an allowlisted repo |
+| `bitbucket_list_commits` | recent commits, optionally for one path |
+| `bitbucket_open_pr` | **write**: proposes a PR: a new branch `portal-agent/<ticket>-<hex>` from the default branch, whole-file changes (at most `max_files`, 200 kB each, no `..`/`.git` paths), and a PR into the default branch whose description ends with the ticket key and "opened by the portal's diagnosis agent" |
 
-### `azure_devops`: Azure DevOps / TFS (planned, Phase 5)
+| Config | Meaning |
+| --- | --- |
+| `base_url`, `verify_tls` | the server |
+| `read_repos` | `PROJECT/repo` globs it may read (default `*`) |
+| `allow_writes` | off by default: no write tool is offered to the agent at all |
+| `approval_mode` | `required` (default) or `auto`, for the whole connector |
+| `write_repos` | where it may open PRs: `[{match: "SHOP/*", approval_mode: auto}]`; the first match wins and its `approval_mode` (if set) overrides the connector's. Empty = nowhere |
+| `max_files` | files per PR (default 10) |
 
-Azure DevOps Services **and** on-prem Azure DevOps Server / TFS. Yours is **Azure DevOps Server
-2019 Update 1** (build `2019 Update 1`), which speaks REST API **5.1** (a few endpoints only as
-`5.1-preview`) and supports personal access tokens.
+**Secrets:** `token`: an HTTP access token (project or repo scoped) with repository write.
+Keep the default branch protected in Bitbucket: the agent never pushes to it, and never merges.
+**Undo** declines the PR and deletes the agent's branch (refused once someone merged it).
 
-- **Read:** `get_file`, `list_commits`, `get_pull_request`
-- **Write:** `open_pr` (same rules as Bitbucket)
-- **Config:** `collection_url` (e.g. `https://tfs.example/tfs/DefaultCollection` or
-  `https://dev.azure.com/<org>`), `project`, `api_version` (default `5.1` for your Server 2019
-  Update 1; newer servers and Services can use 7.x), `repos` (allowlist), `approvalMode`
-- **Secrets:** `pat` with Code (read & write) scope
+**Map a service** in Where it runs › Bitbucket: `project` and `repo`.
+
+### `azure_devops`: Azure DevOps / TFS (built)
+
+On-prem Azure DevOps Server / TFS and Azure DevOps Services. Yours is **Azure DevOps Server 2019
+Update 1** (build `2019 Update 1`): REST API **5.1** with personal access tokens.
+
+| Tool | What it does |
+| --- | --- |
+| `azure_devops_get_file` | reads a file (default branch or a ref) |
+| `azure_devops_list_commits` | recent commits, optionally for one path |
+| `azure_devops_open_pr` | **write**: proposes a PR, same rules as Bitbucket: one push that creates `portal-agent/<ticket>-<hex>` from the default branch's head with the file changes, then a PR into the default branch |
+
+| Config | Meaning |
+| --- | --- |
+| `collection_url` | e.g. `https://tfs.example/tfs/DefaultCollection` or `https://dev.azure.com/<org>` |
+| `api_version` | `5.1` (default, Server 2019); newer servers and Services can use 7.x |
+| `verify_tls`, `read_repos`, `allow_writes`, `approval_mode`, `write_repos`, `max_files` | as for Bitbucket, with `project/repo` globs |
+
+**Secrets:** `pat` with Code (read & write). PATs work on Server 2019; NTLM/Kerberos is not
+needed. **Undo** abandons the PR and deletes the agent's branch.
+
+**Map a service** in Where it runs › Azure DevOps: `project` and `repo`.
 
 ## CI/CD
 
-### `jenkins`: Jenkins (built: read; triggers next)
+### `jenkins`: Jenkins (built)
 
 | Tool | What it reads |
 | --- | --- |
 | `jenkins_build` | a build (default `lastBuild`): result, start, duration, causes, parameters, the Git revision and changes, pipeline stages (stage view plugin), and the job's recent results |
 | `jenkins_console_tail` | the end of the console log (10-300 lines), its first error lines, and any Nexus IQ report links it printed |
+| `jenkins_trigger` | **write**: proposes a run of an allowlisted job with allowed parameter values; on approval it gets a CSRF crumb and calls `buildWithParameters` (or `build`), then links the queue item. **Undo** cancels the queued item or stops the running build |
 
 | Config | Meaning |
 | --- | --- |
 | `base_url` | Jenkins URL, e.g. `https://jenkins.example` |
 | `verify_tls` | check the server certificate (default on) |
 | `read_jobs` | glob allowlist over job paths the agent may read (default `*`), e.g. `shop/*` |
+| `allow_writes`, `approval_mode` | as for Bitbucket |
+| `trigger_jobs` | jobs it may run and the values each parameter may take: `[{job: "shop/*/deploy", parameters: {ENV: [staging]}, approval_mode: auto}]`; `["*"]` allows any value, unlisted parameters are refused |
 
 **Secrets:** `user` and `api_token` (Basic auth). Give that user Overall/Read and Job/Read
-only; it gets Job/Build on the allowlisted jobs once job triggers (with approval) arrive.
+only, plus Job/Build (and Job/Cancel for undo) on the jobs in `trigger_jobs` if writes are on.
 
 **Map a service** in Where it runs › Jenkins: `job` is the job path with folders,
 e.g. `shop/checkout-api/main` (→ `/job/shop/job/checkout-api/job/main`).

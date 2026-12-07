@@ -6,6 +6,8 @@ import app.connectors.types as _types  # noqa: I001 - must come first (see above
 from app.agent.adapters import (
     argocd,
     aws,
+    azure_devops,
+    bitbucket,
     cloudwatch,
     elasticsearch,
     jenkins,
@@ -14,7 +16,18 @@ from app.agent.adapters import (
     prometheus,
 )
 
-MODULES = [argocd, jenkins, prometheus, loki, elasticsearch, cloudwatch, aws, nexus_iq]
+MODULES = [
+    argocd,
+    jenkins,
+    prometheus,
+    loki,
+    elasticsearch,
+    cloudwatch,
+    aws,
+    nexus_iq,
+    bitbucket,
+    azure_devops,
+]
 
 ADAPTER_TYPES = {m.TYPE.name: m.TYPE for m in MODULES}
 ADAPTER_TOOLS = [t for m in MODULES for t in m.TOOLS]

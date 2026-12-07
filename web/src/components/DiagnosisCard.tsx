@@ -1,26 +1,34 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import {
+  Check,
   ChevronRight,
   CircleAlert,
+  ExternalLink,
+  GitPullRequest,
   Play,
   Send,
   Square,
   Stethoscope,
   ThumbsDown,
   ThumbsUp,
+  Undo2,
   Wrench,
+  X,
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useApi } from "../auth/useMe";
 import {
+  ACTION_STATUS,
   RUN_STATUS,
+  actionLink,
   describeStep,
   duration,
   isActive,
   parseSections,
   shareDraft,
+  type AgentAction,
   type AgentRun,
   type AgentState,
   type AgentStep,
@@ -89,6 +97,92 @@ function Step({ step }: { step: AgentStep }) {
           {step.output}
         </pre>
       </details>
+    </li>
+  );
+}
+
+type Call = (name: string, path: string) => Promise<boolean>;
+
+/** One proposed change: what it would do (files or job parameters), and Approve / Reject / Undo. */
+function Action({ action, busy, call }: { action: AgentAction; busy: string | null; call: Call }) {
+  const status = ACTION_STATUS[action.status];
+  const link = actionLink(action);
+  const p = action.payload;
+  const verb = (v: string) => `${v}-${action.id}`;
+  const post = (v: string) => void call(verb(v), `/api/agent/actions/${action.id}/${v}`);
+  return (
+    <li className="space-y-2 rounded-lg p-3 ring-1 ring-slate-200" data-testid="agent-action">
+      <div className="flex flex-wrap items-start gap-2">
+        <GitPullRequest className="mt-0.5 size-4 shrink-0 text-slate-500" aria-hidden />
+        <span className="min-w-0 flex-1 text-sm font-medium text-slate-800">
+          #{action.number} {action.summary}
+        </span>
+        <Badge tone={status.tone}>{status.label}</Badge>
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 pl-6 text-xs text-slate-500">
+        <span>{action.connector}</span>
+        {p.branch && (
+          <span>
+            <code className="font-mono">{p.branch}</code> → <code className="font-mono">{p.base}</code>
+          </span>
+        )}
+        {action.approval_mode === "auto" && <span>ran without approval (the connector's rule says auto)</span>}
+        {action.decided_by && <span>decided by {action.decided_by}</span>}
+        {action.undone_by && <span>undone by {action.undone_by}</span>}
+      </div>
+      {(p.changes?.length || p.parameters) && (
+        <details className="group pl-6">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-xs text-slate-600 hover:text-slate-900">
+            <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden />
+            {p.changes ? `${p.changes.length} file(s)` : "Parameters"}
+          </summary>
+          {p.description && <p className="mt-2 text-xs whitespace-pre-wrap text-slate-600">{p.description}</p>}
+          {p.changes?.map((c) => (
+            <div key={c.path} className="mt-2">
+              <div className="font-mono text-xs text-slate-600">{c.path}</div>
+              <pre className="mt-1 max-h-60 overflow-auto rounded-lg bg-[#101014] p-3 font-mono text-xs text-[#e6e6ec] ring-1 ring-white/10">
+                {c.content}
+              </pre>
+            </div>
+          ))}
+          {p.parameters && (
+            <pre className="mt-2 rounded-lg bg-[#101014] p-3 font-mono text-xs text-[#e6e6ec] ring-1 ring-white/10">
+              {Object.entries(p.parameters)
+                .map(([k, v]) => `${k}=${v}`)
+                .join("\n") || "(no parameters)"}
+            </pre>
+          )}
+        </details>
+      )}
+      {action.error && <ErrorBanner>{action.error}</ErrorBanner>}
+      {action.result?.undo && <p className="pl-6 text-xs text-slate-500">{action.result.undo}</p>}
+      <div className="flex flex-wrap items-center gap-2 pl-6">
+        {action.status === "proposed" && (
+          <>
+            <Button size="sm" busy={busy === verb("approve")} onClick={() => post("approve")}>
+              <Check className="size-3.5" aria-hidden /> Approve
+            </Button>
+            <Button size="sm" variant="ghost" busy={busy === verb("reject")} onClick={() => post("reject")}>
+              <X className="size-3.5" aria-hidden /> Reject
+            </Button>
+          </>
+        )}
+        {link && action.status === "done" && (
+          <a
+            href={link.href}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-sm text-brand-700 hover:underline"
+          >
+            {link.label} <ExternalLink className="size-3.5" aria-hidden />
+          </a>
+        )}
+        {action.can_undo && (
+          <Button size="sm" variant="secondary" busy={busy === verb("undo")} onClick={() => post("undo")}>
+            <Undo2 className="size-3.5" aria-hidden /> Undo
+          </Button>
+        )}
+      </div>
     </li>
   );
 }
@@ -188,6 +282,26 @@ export function DiagnosisCard({ ticketKey }: { ticketKey: string }) {
             {run.error && run.status !== "cancelled" && <ErrorBanner>{run.error}</ErrorBanner>}
             {run.status === "cancelled" && <p className="text-sm text-slate-500">{run.error ?? "Cancelled."}</p>}
             {run.result && <Result markdown={run.result} />}
+            {run.actions.length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">Proposed changes</h4>
+                <ul className="space-y-2" aria-label="Proposed changes">
+                  {run.actions.map((a) => (
+                    <Action
+                      key={a.id}
+                      action={a}
+                      busy={busy}
+                      call={async (name, path) => {
+                        const ok = await call(name, path);
+                        // approvals and undos are recorded on the ticket's timeline
+                        void queryClient.invalidateQueries({ queryKey: ["ticket", ticketKey] });
+                        return ok;
+                      }}
+                    />
+                  ))}
+                </ul>
+              </div>
+            )}
             {sharing !== null && (
               <div className="space-y-2 rounded-lg bg-slate-50 p-3 ring-1 ring-slate-200">
                 <label className="text-xs font-medium text-slate-600" htmlFor="agent-share">

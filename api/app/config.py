@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     agent_poll_seconds: float = 2
     agent_max_tool_calls: int = 15
     agent_max_seconds: int = 300
+    # changes the agent proposes (PRs, Jenkins triggers): caps on top of each connector's
+    # allowlist and approval mode
+    agent_max_actions_per_run: int = 3
+    agent_max_actions_per_hour: int = 20
+    agent_action_ttl_hours: int = 24  # unapproved proposals expire
 
     # --- Jira Data Center (self-hosted) ---
     jira_base_url: str = ""  # REST API base, e.g. https://jira.example.internal

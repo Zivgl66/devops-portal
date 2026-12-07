@@ -15,6 +15,7 @@ import {
   SearchInput,
   Select,
   Spinner,
+  Textarea,
 } from "../../components/ui";
 import { ApiError, jsonBody } from "../../lib/api";
 import { matches, summaryText } from "../../lib/lists";
@@ -417,6 +418,7 @@ function ConfigField({
   value: unknown;
   onChange: (v: unknown) => void;
 }) {
+  if (field.kind === "list" || field.kind === "json") return <StructuredField field={field} value={value} onChange={onChange} />;
   if (field.kind === "boolean") {
     return (
       <label className="flex items-center gap-2 text-sm text-slate-700">
@@ -442,6 +444,47 @@ function ConfigField({
             type={field.kind === "number" ? "number" : "text"}
             value={String(value ?? "")}
             onChange={(e) => onChange(field.kind === "number" ? Number(e.target.value) : e.target.value)}
+          />
+        )
+      }
+    </Field>
+  );
+}
+
+/** Lists as comma-separated text, anything structured as JSON. Keeps the raw text while typing. */
+function StructuredField({ field, value, onChange }: { field: FormField; value: unknown; onChange: (v: unknown) => void }) {
+  const list = field.kind === "list";
+  const [text, setText] = useState(() =>
+    list ? (Array.isArray(value) ? value.join(", ") : String(value ?? "")) : JSON.stringify(value ?? field.default, null, 2),
+  );
+  const [bad, setBad] = useState(false);
+  return (
+    <Field label={field.label} help={list ? `${field.help ?? ""} (comma-separated)`.trim() : `${field.help ?? ""} (JSON)`.trim()} error={bad ? "Not valid JSON" : undefined}>
+      {(a) =>
+        list ? (
+          <Input
+            {...a}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              onChange(e.target.value.split(",").map((x) => x.trim()).filter(Boolean));
+            }}
+          />
+        ) : (
+          <Textarea
+            {...a}
+            rows={4}
+            className="font-mono text-xs"
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              try {
+                onChange(JSON.parse(e.target.value));
+                setBad(false);
+              } catch {
+                setBad(true);
+              }
+            }}
           />
         )
       }
