@@ -8,6 +8,7 @@ import { signInAs } from "./helpers";
 const sidebar = (page: Page) => page.locator("aside");
 
 test("a request travels from a user to the DevOps team and back", async ({ browser }) => {
+  test.setTimeout(60_000); // the longest flows: ~22 s while the other workers load the stack
   const uma = await (await browser.newContext()).newPage();
   const cole = await (await browser.newContext()).newPage();
   const title = `Set up payments-gateway ${Date.now()}`;

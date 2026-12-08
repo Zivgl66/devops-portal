@@ -13,7 +13,6 @@ Several replicas are safe: every queue is claimed with SKIP LOCKED.
 import asyncio
 import contextlib
 import logging
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,7 +31,7 @@ from app.models import ConnectorTest
 
 log = logging.getLogger("devops_portal.agent")
 
-HEARTBEAT = Path("/tmp/agent-heartbeat")  # the liveness probe checks its age
+HEARTBEAT = Path("/tmp/agent-heartbeat")  # `python -m app.agent --alive` checks its age
 CHECK_TIMEOUT = 20
 
 
@@ -157,14 +156,6 @@ async def agent_loop(
         passes += 1
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), settings.agent_poll_seconds)
-
-
-def alive(max_age: float = 120) -> bool:
-    """For the liveness probe: did the loop finish a pass recently?"""
-    try:
-        return time.time() - HEARTBEAT.stat().st_mtime < max_age
-    except OSError:
-        return False
 
 
 async def main() -> None:

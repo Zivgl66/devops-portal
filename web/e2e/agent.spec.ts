@@ -7,6 +7,7 @@ import { signInAs, signOut } from "./helpers";
 // kubernetes connector at a cluster with namespace "shop" (checkout-api crash-looping) and argocd at
 // scripts/fake_ops.py (so is jenkins).
 test("the diagnosis agent investigates a ticket and its result can be shared", async ({ page, request }) => {
+  test.setTimeout(60_000); // the longest flows: ~22 s while the other workers load the stack
   const tag = Date.now().toString(36);
   const ada = await apiAs(request, "admin");
   await ada.put("/api/admin/agent", { enabled: true });
