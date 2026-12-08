@@ -127,6 +127,7 @@ tasks:
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-api --timeout=180s"
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-agent --timeout=180s"
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-web --timeout=180s"
+      - "{{.KUBECTL}} rollout status deployment/fake-jira deployment/fake-llm deployment/fake-ops --timeout=180s"
 
   status:
     desc: Show the pods, services and volumes
