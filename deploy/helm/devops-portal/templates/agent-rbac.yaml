@@ -1,6 +1,6 @@
-{{- /* Read-only access for the diagnosis agent (values: agent.kubernetes). No Secrets, no ConfigMaps. */ -}}
+{{- /* Read-only access for the diagnosis agent's ServiceAccount (values: agent.kubernetes). No Secrets, no ConfigMaps. */ -}}
 {{- if .Values.agent.kubernetes.enabled }}
-{{- $sa := include "portal.serviceAccountName" . }}
+{{- $sa := include "portal.agentServiceAccountName" . }}
 {{- $name := printf "%s-agent-read" (include "portal.fullname" .) }}
 {{- $rules := list
   (dict "apiGroups" (list "") "resources" (list "pods" "pods/log" "events" "services" "endpoints") "verbs" (list "get" "list" "watch"))

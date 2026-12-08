@@ -78,6 +78,10 @@ def make_settings(**overrides: Any) -> Settings:
         "llm_base_url": "http://fake-llm",
         "llm_api_key": "REDACTED",
         "llm_embedding_model": "fake-embed",
+        # no job loop in the api under test, and no agent container to wait for
+        "background_jobs": "off",
+        "agent_action_wait_seconds": 0,
+        "connector_test_wait_seconds": 0.6,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)

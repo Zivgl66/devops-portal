@@ -257,6 +257,7 @@ async def undo_trigger(client: HttpSource, config: Any, pl: dict, res: dict[str,
 BUILDERS["jenkins"] = build
 
 TYPE = ConnectorType(
+    runs_in="agent",
     name="jenkins",
     label="Jenkins",
     description="Build results, pipeline stages and console tails (with Nexus IQ report links) "

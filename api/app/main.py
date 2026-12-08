@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -28,6 +29,7 @@ from app.services.graph import GraphClient
 from app.services.hub import NotificationHub
 from app.services.jira import make_jira
 from app.storage import make_storage
+from app.worker import jobs_loop
 
 log = logging.getLogger("devops_portal")
 
@@ -46,8 +48,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # live notifications need a LISTEN connection; tests run without one
             app.state.hub = NotificationHub(settings)
             await app.state.hub.start()
-        log.info("devops-portal api starting (env=%s, auth=%s)", settings.env, settings.auth_mode)
+        # background jobs as a task in this process (several replicas are safe: they lock in
+        # Postgres). Kept off the request path: a failing pass is logged, never raised.
+        jobs = stop_jobs = None
+        if owns_engine and settings.background_jobs == "inprocess":
+            stop_jobs = asyncio.Event()
+            jobs = asyncio.create_task(jobs_loop(settings, stop_jobs, app.state.runtime))
+        log.info("devops-portal api starting (env=%s, auth=%s, background jobs=%s)",
+                 settings.env, settings.auth_mode, settings.background_jobs)  # fmt: skip
         yield
+        if jobs is not None and stop_jobs is not None:
+            stop_jobs.set()
+            try:
+                await asyncio.wait_for(jobs, 30)
+            except TimeoutError:
+                log.warning("background jobs didn't stop in 30s")
         if app.state.hub is not None:
             await app.state.hub.stop()
         if app.state.graph is not None:

@@ -355,6 +355,7 @@ wheels = [
 name = "devops-portal-api"
 version = "0.1.0"
 source = { virtual = "." }
+default-groups = ["dev", "server"]
 dependencies = [
     { name = "alembic" },
     { name = "anthropic", extra = ["bedrock"] },
@@ -370,7 +371,6 @@ dependencies = [
     { name = "python-multipart" },
     { name = "pyyaml" },
     { name = "sqlalchemy", extra = ["asyncio"] },
-    { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.dev-dependencies]
@@ -378,6 +378,9 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
+]
+server = [
+    { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.metadata]
@@ -396,7 +399,6 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 
 [package.metadata.requires-dev]
@@ -405,6 +407,7 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.25" },
     { name = "ruff", specifier = ">=0.8" },
 ]
+server = [{ name = "uvicorn", extras = ["standard"], specifier = ">=0.32" }]
 
 [[package]]
 name = "docstring-parser"

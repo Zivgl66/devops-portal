@@ -200,6 +200,7 @@ async def test(_: Any, config: BaseModel, secrets: dict[str, str]) -> CheckResul
 BUILDERS["aws"] = build
 
 TYPE = ConnectorType(
+    runs_in="agent",
     name="aws",
     label="AWS (read-only)",
     description="Allowlisted Describe/List/Get calls (ECS, EC2, ELB, RDS, Auto Scaling, EKS...) "

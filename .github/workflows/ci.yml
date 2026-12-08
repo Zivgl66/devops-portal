@@ -25,6 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
+      - uses: azure/setup-helm@v4 # tests/test_helm_chart.py renders the chart
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -56,6 +57,39 @@ jobs:
       - uses: azure/setup-helm@v4
       - run: helm lint deploy/helm/devops-portal
       - run: helm template ci deploy/helm/devops-portal > /dev/null
+
+  images:
+    # The three images (web, api, agent). Pushed to GHCR on main; built only for pull requests.
+    needs: [api, web, helm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { name: devops-portal-web, context: web, target: "" }
+          - { name: devops-portal-api, context: api, target: api }
+          - { name: devops-portal-agent, context: api, target: agent }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}:latest
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   kind:
     # the real Helm chart on a kind cluster, exactly as `local-dev/` runs it

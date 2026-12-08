@@ -118,6 +118,7 @@ async def test(_: Any, config: BaseModel, secrets: dict[str, str]) -> CheckResul
 BUILDERS["argocd"] = build
 
 TYPE = ConnectorType(
+    runs_in="agent",
     name="argocd",
     label="Argo CD",
     description="Application sync and health, the last sync result and recent history, for "

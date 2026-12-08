@@ -169,6 +169,7 @@ async def test(_: Any, config: BaseModel, secrets: dict[str, str]) -> CheckResul
 BUILDERS["prometheus"] = build
 
 TYPE = ConnectorType(
+    runs_in="agent",
     name="prometheus",
     label="Prometheus",
     description="PromQL instant and range queries (capped) and firing alerts for the diagnosis "

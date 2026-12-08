@@ -69,7 +69,7 @@ database:
   passwordSecret: { name: devops-portal-db, key: password }
   sslmode: verify-full
   caBundle: { configMap: rds-ca, key: ca.pem }
-  poolSize: 5          # per process: (api replicas + workers) x (poolSize + maxOverflow) <= max_connections
+  poolSize: 5          # per process: (2 x api replicas + agent replicas) x (poolSize + maxOverflow) <= max_connections
   maxOverflow: 10
   statementTimeoutMs: 30000
   directHost: ""       # see "RDS Proxy"
@@ -85,7 +85,8 @@ RDS Proxy pools connections, but a connection that uses `LISTEN`/`NOTIFY` or ses
 gets **pinned** to one backend for its lifetime. The portal has three such clients:
 
 - each API replica's notification listener (the live bell, `LISTEN`);
-- the worker (advisory locks so only one worker runs each job pass);
+- the background jobs loop in each api pod (or the `worker`, with
+  `api.backgroundJobs.mode: separate`): advisory locks so only one runs each job pass;
 - migrations (an advisory lock so replicas take turns).
 
 So if `database.host` is a proxy endpoint, set `database.directHost` to the **instance (or

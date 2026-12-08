@@ -12,9 +12,9 @@ from app.agent import runner
 from app.agent.infra import InfraError, ServiceInfra, validate_infra
 from app.agent.kubernetes import KubernetesClient
 from app.agent.redact import MAX_CHARS, clean, redact
+from app.agent.service import AgentPool
 from app.agent.tools import Cluster, ToolContext, ToolError
 from app.models import AgentRun, AgentStep
-from app.worker import AgentPool
 from scripts import fake_k8s
 from tests.conftest import Actors
 from tests.test_tickets import PROBLEM

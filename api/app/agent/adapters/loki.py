@@ -108,6 +108,7 @@ async def test(_: Any, config: BaseModel, secrets: dict[str, str]) -> CheckResul
 BUILDERS["loki"] = build
 
 TYPE = ConnectorType(
+    runs_in="agent",
     name="loki",
     label="Loki",
     description="LogQL log search for the diagnosis agent, capped by time window and lines.",

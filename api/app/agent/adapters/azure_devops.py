@@ -237,6 +237,7 @@ async def test(_: Any, config: BaseModel, secrets: dict[str, str]) -> CheckResul
 BUILDERS["azure_devops"] = build
 
 TYPE = ConnectorType(
+    runs_in="agent",
     name="azure_devops",
     label="Azure DevOps / TFS",
     description="Read files and commits; with allow_writes, propose pull requests from the "

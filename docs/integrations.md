@@ -5,14 +5,15 @@ the Jira card stays hidden.
 
 ## Email
 
-The API never sends mail itself. Every notification it writes also queues an email in the
-`email_outbox` table, in the same transaction as the change. The **worker**
-(`python -m app.worker`, the `worker` Deployment in the chart) sends the queue every few seconds
-and retries failures with back-off: 2, 4, 8… minutes, up to 6 attempts.
+Requests never send mail themselves. Every notification it writes also queues an email in the
+`email_outbox` table, in the same transaction as the change. The **background
+jobs** (a loop inside the api pods; or `python -m app.worker`, the `worker` Deployment, with
+`api.backgroundJobs.mode: separate`) send the queue every few seconds
+and retry failures with back-off: 2, 4, 8… minutes, up to 6 attempts.
 
 | `PORTAL_EMAIL_BACKEND` | What happens |
 |---|---|
-| `log` (default) | Nothing is sent; the worker logs each email. Safe default for new installs. |
+| `log` (default) | Nothing is sent; the api logs each email. Safe default for new installs. |
 | `smtp` | `PORTAL_SMTP_HOST` / `_PORT` / `_STARTTLS` / `_USERNAME` / `_PASSWORD`. Local dev uses Mailpit. |
 | `ses` | Amazon SES v2 `SendEmail`, in `PORTAL_AWS_REGION`. |
 
@@ -22,7 +23,7 @@ and retries failures with back-off: 2, 4, 8… minutes, up to 6 attempts.
    or at least the address in `PORTAL_EMAIL_FROM`.
 2. **Leave the SES sandbox** (request production access). In the sandbox SES only delivers to
    verified addresses.
-3. Give the worker an AWS identity allowed to `ses:SendEmail` on that identity:
+3. Give the api pods (or the worker) an AWS identity allowed to `ses:SendEmail` on that identity:
    - on EKS, IRSA or Pod Identity on the chart's ServiceAccount
      (`serviceAccount.annotations`);
    - on-prem, `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in the existing Secret, or IAM
@@ -60,7 +61,7 @@ The portal talks to Jira's REST API v2 with a **personal access token** (PAT) of
 
    Admins can set a different project and issue type for each ticket type, on the ticket
    type's page.
-4. Make sure the API and worker pods can reach Jira over the network, and trust its TLS
+4. Make sure the api pods can reach Jira over the network, and trust its TLS
    certificate if it's issued by an internal CA.
 
 What it does:
@@ -69,7 +70,7 @@ What it does:
   `[OPS-1042] <ticket title>`, with the description, the form answers, and a link back to the
   portal.
 - **Link existing** accepts a key (`PLAT-12`) or a browse URL.
-- The worker re-reads each linked issue every `PORTAL_JIRA_SYNC_MINUTES` (5) while the ticket
+- The background jobs re-read each linked issue every `PORTAL_JIRA_SYNC_MINUTES` (5) while the ticket
   is open, and for 7 days after. Status changes appear on the ticket's timeline (team only).
   **Refresh** on the card does it immediately.
 

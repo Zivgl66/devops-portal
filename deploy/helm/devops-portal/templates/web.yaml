@@ -49,15 +49,15 @@ spec:
       volumes:
         - { name: tmp, emptyDir: {} }
         - { name: conf, emptyDir: {} }
-      {{- with .Values.nodeSelector }}
+      {{- with (.Values.web.nodeSelector | default .Values.nodeSelector) }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.tolerations }}
+      {{- with (.Values.web.tolerations | default .Values.tolerations) }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity }}
+      {{- with (.Values.web.affinity | default .Values.affinity) }}
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}

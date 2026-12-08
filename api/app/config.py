@@ -69,7 +69,15 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")
     worker_interval_seconds: int = 15
-    # diagnosis agent (PLAN.md §4): runs at once per worker, and how often it checks the queue
+    # where the background jobs (email, SLA, auto-close, Jira sync, knowledge base) run:
+    # inprocess = a loop inside each api process (they lock in Postgres, so replicas are safe);
+    # separate = only in `python -m app.worker` (its own Deployment); off = nowhere (tests)
+    background_jobs: Literal["inprocess", "separate", "off"] = "inprocess"
+    # the api and the agent container only talk through Postgres: how long an approval or a
+    # "Test connection" waits for the agent to finish before answering "still running"
+    agent_action_wait_seconds: float = 20
+    connector_test_wait_seconds: float = 25
+    # diagnosis agent (PLAN.md §4): runs at once per agent process, and how often it polls
     agent_concurrency: int = 2
     agent_poll_seconds: float = 2
     agent_max_tool_calls: int = 15

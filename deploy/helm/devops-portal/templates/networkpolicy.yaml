@@ -1,0 +1,66 @@
+{{- /* Optional (networkPolicy.enabled). The api accepts traffic only from the web pods and the
+ingress controller; the agent accepts none. Both may resolve DNS and reach what
+networkPolicy.<api|agent>.egress allows. */ -}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $dns := list (dict "ports" (list (dict "port" 53 "protocol" "UDP") (dict "port" 53 "protocol" "TCP"))) }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "portal.fullname" . }}-api
+  labels:
+    {{- include "portal.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "portal.selector" (dict "root" . "component" "api") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "portal.selector" (dict "root" . "component" "web") | nindent 14 }}
+        {{- with .Values.networkPolicy.ingressControllerNamespace }}
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml . | nindent 14 }}
+        {{- end }}
+      ports:
+        - { port: 8000, protocol: TCP }
+  egress:
+    {{- toYaml (concat $dns .Values.networkPolicy.api.egress) | nindent 4 }}
+{{- if eq .Values.api.backgroundJobs.mode "separate" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "portal.fullname" . }}-worker
+  labels:
+    {{- include "portal.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "portal.selector" (dict "root" . "component" "worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    {{- toYaml (concat $dns .Values.networkPolicy.api.egress) | nindent 4 }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "portal.fullname" . }}-agent
+  labels:
+    {{- include "portal.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "portal.selector" (dict "root" . "component" "agent") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    {{- toYaml (concat $dns .Values.networkPolicy.agent.egress) | nindent 4 }}
+{{- end }}

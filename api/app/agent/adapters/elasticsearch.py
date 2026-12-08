@@ -135,6 +135,7 @@ async def test(_: Any, config: BaseModel, secrets: dict[str, str]) -> CheckResul
 BUILDERS["elasticsearch"] = build
 
 TYPE = ConnectorType(
+    runs_in="agent",
     name="elasticsearch",
     label="Elasticsearch / OpenSearch",
     description="Log search over an index allowlist for the diagnosis agent (size-capped). An "

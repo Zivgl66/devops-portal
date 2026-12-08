@@ -41,7 +41,8 @@ def _fresh_fakes():
 @pytest.fixture
 def wired(env):
     actors, app = env
-    app.state.agent_transports = TRANSPORTS  # approvals run in the API process
+    app.state.agent_transports = TRANSPORTS
+    app.state.agent_inline = True  # do the agent container's part inside the request
     return actors, app
 
 
@@ -272,3 +273,96 @@ def test_file_checks(changes, message):
 
     with pytest.raises(ToolError, match=message):
         check_files(changes)
+
+
+# --- the api and the agent container only share Postgres -----------------------------------------
+
+
+async def test_an_approval_waits_for_the_agent_container(wired, db):
+    from app.agent.service import work_actions
+
+    actors, app = wired
+    app.state.agent_inline = False  # as in production: the api only records the decision
+    await add_connector(actors, "bitbucket", bitbucket(), {"token": "t0k"})
+    key = await mapped_ticket(actors, BB_INFRA)
+    action = (await run(app, db, actors, key))["actions"][0]
+    resp = await act(actors, action["id"], "approve")
+    pending = resp.json()["runs"][0]["actions"][0]
+    assert pending["status"] == "approved" and pending["decided_by"]
+    assert fake_ops.STATE["calls"] == []  # the api made no call to Bitbucket
+
+    assert await work_actions(db, app.state.settings, TRANSPORTS) == 1  # the agent's loop
+    state = (await actors.call("contributor", "GET", f"/api/tickets/{key}/agent")).json()
+    assert state["runs"][0]["actions"][0]["status"] == "done"
+
+    resp = await act(actors, action["id"], "undo")
+    assert resp.json()["runs"][0]["actions"][0]["status"] == "undoing"
+    assert await work_actions(db, app.state.settings, TRANSPORTS) == 1
+    state = (await actors.call("contributor", "GET", f"/api/tickets/{key}/agent")).json()
+    assert state["runs"][0]["actions"][0]["status"] == "undone"
+    assert await work_actions(db, app.state.settings, TRANSPORTS) == 0
+
+
+async def test_the_agent_answers_connection_tests_the_api_queues(wired, db):
+    from app.agent.core import BUILDERS
+    from app.agent.service import run_checks
+    from app.models import ConnectorTest
+
+    actors, app = wired
+    await add_connector(actors, "bitbucket", bitbucket(), {"token": "t0k"})
+    # nothing answers within the (test) wait: the api says so instead of testing it itself
+    resp = await actors.call("admin", "POST", "/api/admin/connectors/bitbucket/test")
+    assert resp.status_code == 200 and not resp.json()["ok"]
+    assert "agent hasn't answered" in resp.json()["message"]
+    assert fake_ops.STATE["calls"] == []
+
+    real = BUILDERS["bitbucket"]
+    BUILDERS["bitbucket"] = lambda c, s, t=None: real(c, s, TRANSPORTS["bitbucket"])
+    try:
+        async with db() as session:
+            assert await run_checks(session, app.state.settings) == 1
+            assert await run_checks(session, app.state.settings) == 0  # answered once
+    finally:
+        BUILDERS["bitbucket"] = real
+    async with db() as session:
+        row = await session.get(ConnectorTest, "bitbucket")
+        assert row.ok and "Bitbucket 8.19.1" in row.message
+    listed = (await actors.call("admin", "GET", "/api/admin/connectors")).json()
+    bb = next(c for c in listed if c["name"] == "bitbucket")
+    assert bb["last_test"]["ok"]
+
+
+def test_the_api_counts_an_agent_connectors_mounted_secret_as_set():
+    """Agent connectors' Secrets are mounted in the agent pod only: the api sees the secretRef,
+    not the value, and still shows the field as set. Its own connectors (llm) are read as usual."""
+    from app.agent.adapters.jenkins import JenkinsConfig
+    from app.connectors.store import Resolved
+    from app.connectors.types import LlmConfig
+
+    cfg = JenkinsConfig(base_url="https://j")
+    jenkins = Resolved("jenkins", "jenkins", "git", True, cfg, {}, declared=frozenset({"user"}))
+    assert jenkins.secret_state() == {"user": True, "api_token": False}
+    llm = Resolved("llm", "llm", "git", True, LlmConfig(), {}, declared=frozenset({"api_key"}))
+    assert llm.secret_state()["api_key"] is False
+
+
+async def test_background_jobs_loop_runs_and_stops(monkeypatch):
+    import asyncio
+
+    from app import worker
+    from tests.conftest import make_settings
+
+    passes = []
+
+    async def fake_run_once(*args, **kwargs):
+        passes.append(1)
+
+    monkeypatch.setattr(worker, "run_once", fake_run_once)
+    stop = asyncio.Event()
+    task = asyncio.create_task(
+        worker.jobs_loop(make_settings(worker_interval_seconds=1), stop, None)
+    )
+    await asyncio.sleep(0.2)
+    stop.set()
+    await asyncio.wait_for(task, 5)
+    assert passes == [1]

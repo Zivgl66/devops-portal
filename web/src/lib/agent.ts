@@ -34,7 +34,16 @@ export interface AgentRun {
   actions: AgentAction[];
 }
 
-export type ActionStatus = "proposed" | "running" | "done" | "failed" | "rejected" | "undone" | "expired";
+export type ActionStatus =
+  | "proposed"
+  | "approved"
+  | "running"
+  | "done"
+  | "failed"
+  | "rejected"
+  | "undoing"
+  | "undone"
+  | "expired";
 
 export interface FileChange {
   path: string;
@@ -75,10 +84,12 @@ export interface AgentAction {
 
 export const ACTION_STATUS: Record<ActionStatus, { label: string; tone: Tone }> = {
   proposed: { label: "Waiting for approval", tone: "amber" },
+  approved: { label: "Approved, starting…", tone: "violet" },
   running: { label: "Running…", tone: "violet" },
   done: { label: "Done", tone: "emerald" },
   failed: { label: "Failed", tone: "rose" },
   rejected: { label: "Rejected", tone: "slate" },
+  undoing: { label: "Undoing…", tone: "violet" },
   undone: { label: "Undone", tone: "slate" },
   expired: { label: "Expired", tone: "slate" },
 };
@@ -111,6 +122,11 @@ export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone }> = {
   failed: { label: "Failed", tone: "rose" },
   cancelled: { label: "Cancelled", tone: "slate" },
 };
+
+/** The agent container still has to finish these (the card keeps polling). */
+export function actionPending(action: AgentAction): boolean {
+  return action.status === "approved" || action.status === "running" || action.status === "undoing";
+}
 
 export function isActive(status: RunStatus): boolean {
   return status === "queued" || status === "running" || status === "cancelling";

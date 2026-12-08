@@ -6,6 +6,8 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
+# The portal is three Deployments: web (nginx + SPA), api (FastAPI) and agent (the diagnosis
+# agent). The api and the agent only talk through Postgres.
 api:
   image: devops-portal-api
   # More than one replica needs storage.backend=s3 or a ReadWriteMany volume (see `storage`).
@@ -13,10 +15,21 @@ api:
   # Run `alembic upgrade head` in an initContainer before the API starts. Safe with several
   # replicas: migrations take a Postgres advisory lock.
   migrateOnStart: true
+  # Email, SLA timers, auto-close, Jira sync and knowledge-base summaries/embeddings.
+  # inprocess: a loop inside each api pod (safe with replicas: the jobs lock in Postgres).
+  # separate: their own Deployment of the api image (`python -m app.worker`, see `worker`).
+  backgroundJobs:
+    mode: inprocess
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 512Mi }
+  env: {}            # extra environment variables, e.g. { PORTAL_LOG_LEVEL: debug }
+  extraEnvFrom: []   # extra Secrets/ConfigMaps, e.g. [{ secretRef: { name: smtp } }]
+  nodeSelector: {}   # each defaults to the top-level nodeSelector / tolerations / affinity
+  tolerations: []
+  affinity: {}
 
+# Only with api.backgroundJobs.mode=separate.
 worker:
   replicas: 1
   # Wait (read-only) until the api's init container has migrated the database before starting.
@@ -27,6 +40,11 @@ worker:
   resources:
     requests: { cpu: 50m, memory: 192Mi }
     limits: { memory: 384Mi }
+  env: {}
+  extraEnvFrom: []
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
 
 web:
   image: devops-portal-web
@@ -37,6 +55,9 @@ web:
   service:
     type: ClusterIP
     nodePort: null # only with type NodePort
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
 
 # Where ticket attachments are kept.
 storage:
@@ -156,16 +177,63 @@ ingress:
   #  - secretName: devops-portal-tls
   #    hosts: [devops-portal.example.internal]
 
-# The diagnosis agent reading the cluster the portal runs in (a `kubernetes` connector with
-# `in_cluster: true`). Grants the portal's ServiceAccount get/list/watch on pods, pod logs,
-# events and workloads, never Secrets or ConfigMaps, and mounts its token in the api and worker.
-# `namespaces` limits it to Roles in those namespaces; empty = one ClusterRole (all namespaces).
-# Other clusters need their own connector with a token (docs/connectors.md#kubernetes).
+# The diagnosis agent: its own image and Deployment (`python -m app.agent`). It claims queued
+# runs, calls the ops systems, makes approved changes and answers "Test connection" for its
+# connectors. Only this pod gets the Secrets of the agent's connectors (kubernetes, argocd,
+# jenkins, prometheus, loki, elasticsearch, cloudwatch, aws, nexus_iq, bitbucket, azure_devops)
+# and the cluster read access below. Several replicas are safe (SKIP LOCKED).
 agent:
+  image: devops-portal-agent
+  replicas: 1
+  concurrency: 2   # runs at once per pod (PORTAL_AGENT_CONCURRENCY)
+  waitForMigrations:
+    enabled: true
+    timeoutSeconds: 600
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 512Mi }
+  env: {}
+  extraEnvFrom: []
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  # Its own ServiceAccount (e.g. annotate it for IRSA to give CloudWatch/AWS read access).
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}
+  # Reading the cluster the portal runs in (a `kubernetes` connector with `in_cluster: true`).
+  # Grants the agent's ServiceAccount get/list/watch on pods, pod logs, events and workloads,
+  # never Secrets or ConfigMaps, and mounts its token in the agent pod only. `namespaces`
+  # limits it to Roles in those namespaces; empty = one ClusterRole (all namespaces). Other
+  # clusters need their own connector with a token (docs/connectors.md#kubernetes).
   kubernetes:
     enabled: false
     namespaces: []
 
+# Optional NetworkPolicies. api: ingress only from the web pods and the ingress controller;
+# agent: no ingress at all. Egress: DNS plus the rules below (tighten them with `to:` blocks
+# for your database, LLM proxy, SMTP, Jira, and the agent's targets).
+networkPolicy:
+  enabled: false
+  # namespace labels of the ingress controller that may reach the api directly (/api route)
+  ingressControllerNamespace:
+    kubernetes.io/metadata.name: ingress-nginx
+  api:
+    egress:
+      - ports:
+          - { port: 5432, protocol: TCP }   # Postgres
+          - { port: 443, protocol: TCP }    # LLM proxy / Bedrock, Entra, S3, SES, Jira
+          - { port: 587, protocol: TCP }    # SMTP
+          - { port: 25, protocol: TCP }
+  agent:
+    egress:
+      - ports:
+          - { port: 5432, protocol: TCP }   # Postgres
+          - { port: 443, protocol: TCP }    # LLM proxy, Argo CD, Jenkins, Bitbucket, AWS...
+          - { port: 6443, protocol: TCP }   # Kubernetes API
+
+# The api's ServiceAccount: no cluster permissions, no token mounted.
 serviceAccount:
   create: true
   name: ""

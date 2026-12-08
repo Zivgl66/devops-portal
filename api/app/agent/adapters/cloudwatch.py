@@ -148,6 +148,7 @@ async def test(_: Any, config: Any, secrets: dict[str, str]) -> CheckResult:
 BUILDERS["cloudwatch"] = build
 
 TYPE = ConnectorType(
+    runs_in="agent",
     name="cloudwatch",
     label="CloudWatch",
     description="Logs Insights over allowlisted log groups and metric statistics for the "

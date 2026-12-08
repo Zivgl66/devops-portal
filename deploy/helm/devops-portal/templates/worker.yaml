@@ -1,6 +1,11 @@
+{{- $mode := .Values.api.backgroundJobs.mode -}}
+{{- if not (has $mode (list "inprocess" "separate")) }}
+{{- fail "api.backgroundJobs.mode must be inprocess or separate" }}
+{{- end }}
+{{- if eq $mode "separate" }}
 {{- $component := dict "root" . "component" "worker" -}}
-# Background jobs: queued email, SLA warnings/breaches, Jira sync, auto-close.
-# Uses the API image. Safe to scale: jobs lock in Postgres.
+# Background jobs (api.backgroundJobs.mode=separate): queued email, SLA warnings/breaches, Jira
+# sync, auto-close, knowledge base. Uses the api image. Safe to scale: jobs lock in Postgres.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,8 +27,7 @@ spec:
         checksum/connectors: {{ include (print $.Template.BasePath "/connectors.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "portal.serviceAccountName" . }}
-      # the diagnosis agent's read-only cluster access (templates/agent-rbac.yaml)
-      automountServiceAccountToken: {{ .Values.agent.kubernetes.enabled }}
+      automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -52,7 +56,7 @@ spec:
           image: {{ include "portal.image" (dict "root" . "name" .Values.api.image) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["python", "-m", "app.worker"]
-          {{- include "portal.apiEnv" . | nindent 10 }}
+          {{- include "portal.env" (dict "root" . "values" .Values.worker) | nindent 10 }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}
           securityContext:
@@ -60,16 +64,21 @@ spec:
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             {{- include "portal.dbCaMounts" . | nindent 12 }}
-            {{- include "portal.connectorMounts" . | nindent 12 }}
+            {{- include "portal.connectorMounts" (dict "root" . "side" "api") | nindent 12 }}
       volumes:
         - { name: tmp, emptyDir: {} }
         {{- include "portal.dbCaVolumes" . | nindent 8 }}
-        {{- include "portal.connectorVolumes" . | nindent 8 }}
-      {{- with .Values.nodeSelector }}
+        {{- include "portal.connectorVolumes" (dict "root" . "side" "api") | nindent 8 }}
+      {{- with (.Values.worker.nodeSelector | default .Values.nodeSelector) }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.tolerations }}
+      {{- with (.Values.worker.tolerations | default .Values.tolerations) }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with (.Values.worker.affinity | default .Values.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -101,6 +101,8 @@ class ConnectorType:
     secret_fields: tuple[str, ...]
     writes: bool
     test: Callable[[Settings, BaseModel, dict[str, str]], Awaitable[CheckResult]]
+    # agent = only the agent container holds its secrets and runs its tools and tests
+    runs_in: Literal["api", "agent"] = "api"
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -110,6 +112,7 @@ class ConnectorType:
             "schema": self.config_model.model_json_schema(),
             "secret_fields": list(self.secret_fields),
             "writes": self.writes,
+            "runs_in": self.runs_in,
         }
 
 
@@ -270,6 +273,7 @@ REGISTRY: dict[str, ConnectorType] = {
         test=_test_embeddings,
     ),
     "kubernetes": ConnectorType(
+        runs_in="agent",
         name="kubernetes",
         label="Kubernetes",
         description="Pods, events, rollouts and container logs of one on-prem cluster, for the "

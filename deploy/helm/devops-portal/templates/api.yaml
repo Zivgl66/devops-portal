@@ -20,8 +20,8 @@ spec:
         checksum/connectors: {{ include (print $.Template.BasePath "/connectors.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "portal.serviceAccountName" . }}
-      # the diagnosis agent's read-only cluster access (templates/agent-rbac.yaml)
-      automountServiceAccountToken: {{ .Values.agent.kubernetes.enabled }}
+      # no cluster access: the agent's read access is on the agent's own ServiceAccount
+      automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -45,7 +45,7 @@ spec:
         - name: api
           image: {{ include "portal.image" (dict "root" . "name" .Values.api.image) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{- include "portal.apiEnv" . | nindent 10 }}
+          {{- include "portal.env" (dict "root" . "values" .Values.api) | nindent 10 }}
           ports:
             - { name: http, containerPort: 8000 }
           livenessProbe:
@@ -61,28 +61,28 @@ spec:
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             {{- include "portal.dbCaMounts" . | nindent 12 }}
-            {{- include "portal.connectorMounts" . | nindent 12 }}
+            {{- include "portal.connectorMounts" (dict "root" . "side" "api") | nindent 12 }}
             {{- if eq .Values.storage.backend "local" }}
             - { name: attachments, mountPath: /data/attachments }
             {{- end }}
       volumes:
         - { name: tmp, emptyDir: {} }
         {{- include "portal.dbCaVolumes" . | nindent 8 }}
-        {{- include "portal.connectorVolumes" . | nindent 8 }}
+        {{- include "portal.connectorVolumes" (dict "root" . "side" "api") | nindent 8 }}
         {{- if eq .Values.storage.backend "local" }}
         - name: attachments
           persistentVolumeClaim:
             claimName: {{ .Values.storage.persistence.existingClaim | default (printf "%s-attachments" (include "portal.fullname" .)) }}
         {{- end }}
-      {{- with .Values.nodeSelector }}
+      {{- with (.Values.api.nodeSelector | default .Values.nodeSelector) }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.tolerations }}
+      {{- with (.Values.api.tolerations | default .Values.tolerations) }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity }}
+      {{- with (.Values.api.affinity | default .Values.affinity) }}
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}

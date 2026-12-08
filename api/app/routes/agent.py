@@ -4,6 +4,7 @@ on the changes it proposed (approve, reject, undo). Team only.
 Admins also get the kill switch and a list of recent runs.
 """
 
+import asyncio
 import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -277,15 +278,30 @@ async def _action(
     return action, await _ticket(session, str(run.ticket.number), user)
 
 
-def _transports(request: Request) -> dict[str, Any]:
-    return getattr(request.app.state, "agent_transports", None) or {}
+async def _finish(request: Request, session: SessionDep, action: AgentAction) -> None:
+    """The agent container makes the change (they share only Postgres). Wait a little for it so
+    the answer usually shows the outcome; the card keeps polling while it's still pending.
+    Tests set app.state.agent_inline to do the agent's part right here."""
+    settings = request.app.state.settings
+    if getattr(request.app.state, "agent_inline", False):
+        claimed = await actions.claim(session)
+        if claimed is not None:
+            transports = getattr(request.app.state, "agent_transports", None) or {}
+            await actions.perform(session, settings, claimed, transports)
+        return
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + settings.agent_action_wait_seconds
+    while action.status in actions.PENDING and loop.time() < deadline:
+        await asyncio.sleep(0.5)
+        await session.refresh(action)
 
 
 @router.post("/agent/actions/{action_id}/approve")
 async def approve_action(
     action_id: uuid.UUID, request: Request, user: ContributorDep, session: SessionDep
 ) -> AgentState:
-    """Approve a proposed change: it runs now, in this request, and ends done or failed."""
+    """Approve a proposed change. The agent container makes it; this waits briefly for the
+    outcome (done or failed)."""
     settings = request.app.state.settings
     action, ticket = await _action(session, action_id, user)
     if actions.expired(action, settings):
@@ -293,9 +309,10 @@ async def approve_action(
     if action.status != "proposed":
         raise HTTPException(409, f"this change is already {action.status}")
     try:
-        await actions.execute(session, settings, action, user.id, _transports(request))
+        await actions.approve(session, settings, action, user.id)
     except actions.ActionError as exc:
         raise HTTPException(exc.status_code, exc.message) from exc
+    await _finish(request, session, action)
     return await _state(request, session, ticket)
 
 
@@ -315,15 +332,15 @@ async def undo_action(
     action_id: uuid.UUID, request: Request, user: ContributorDep, session: SessionDep
 ) -> AgentState:
     """Decline/abandon the pull request and delete the agent's branch, or cancel the Jenkins
-    run. Merged pull requests are not reverted."""
-    settings = request.app.state.settings
+    run (done by the agent container). Merged pull requests are not reverted."""
     action, ticket = await _action(session, action_id, user)
     if action.status != "done":
         raise HTTPException(409, "only a change that was made can be undone")
     try:
-        await actions.undo(session, settings, action, user.id, _transports(request))
+        await actions.request_undo(session, action, user.id)
     except actions.ActionError as exc:
         raise HTTPException(exc.status_code, exc.message) from exc
+    await _finish(request, session, action)
     return await _state(request, session, ticket)
 
 

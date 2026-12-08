@@ -13,7 +13,7 @@ Use it to check chart changes before they reach a real cluster. For day-to-day c
 | Cluster / context | `devops-portal` / `kind-devops-portal` |
 | Namespace | `devops-portal` |
 | Database | in-cluster Postgres + pgvector (`task psql`, or `task db:forward` → `localhost:5434`) |
-| Worker | `devops-portal-worker` Deployment (email, SLA alerts, Jira sync) |
+| Agent | `devops-portal-agent` Deployment (diagnosis runs, approved changes; the api runs email, SLA and Jira jobs itself) |
 
 Compose uses 3030/8025/8031 and kind uses 3040–3042, so both can run at once. The port
 mappings are fixed when the cluster is created; after changing `kind-config.yaml`, run
@@ -43,7 +43,7 @@ cd local-dev
 task up          # cluster + images + Postgres + secret + Helm release; safe to re-run
 task redeploy    # after code changes: rebuild images, load them, restart the pods
 task status      # pods, services, volumes
-task logs -- api # or: worker, web, postgres
+task logs -- api # or: agent, web, postgres
 task psql        # SQL shell on the cluster database
 task e2e         # Playwright tests against http://localhost:3040
 task down        # uninstall the release (keeps cluster, database, attachments)

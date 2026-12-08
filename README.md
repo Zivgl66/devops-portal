@@ -25,7 +25,8 @@ team: problems, bugs, feature requests and new services. The plan, decisions and
   Elasticsearch, CloudWatch and AWS, Nexus IQ CVE triage (developer / DevOps / security), and
   write actions: PRs in Bitbucket Data Center and Azure DevOps Server 2019 and Jenkins runs, each
   proposed by the agent and run only after a Contributor approves it (or `approval_mode: auto`
-  per connector/repo/job), with undo. Fake versions of every system (`api/scripts/fake_ops.py`)
+  per connector/repo/job), with undo. The agent runs in its own container (image, Deployment,
+  ServiceAccount); the api runs the background jobs. Fake versions of every system (`api/scripts/fake_ops.py`)
   run in compose and kind; no real credentials are configured yet.
 
 ## Run it locally
@@ -53,7 +54,10 @@ docker compose up -d --build
 | Fake LLM gateway (stands in for LiteLLM) | http://localhost:8032 |
 | Attachments | the `attachments` Docker volume |
 
-Compose also runs the **worker** (email, SLA alerts, Jira sync). Email setup for real
+The portal is three containers: **web**, **api** (which also runs the background jobs: email,
+SLA alerts, Jira sync, knowledge base) and **agent** (the diagnosis agent: runs, approved
+changes, connection tests for its connectors; the only one holding those connectors' secrets).
+They share only Postgres. Email setup for real
 deployments (SES) and Jira Data Center are covered in [docs/integrations.md](docs/integrations.md).
 
 **The assistant locally** talks to a fake LLM gateway (`api/scripts/fake_llm.py`), configured as
@@ -108,13 +112,15 @@ configured `llm` connector.
 ## Layout
 
 ```
-api/                 FastAPI app + worker (app/worker.py), Alembic migrations, tests,
+api/                 one codebase, two images (Dockerfile targets `api` and `agent`):
+                     FastAPI app + background jobs (app/worker.py), the agent (app/agent/,
+                     `python -m app.agent`), Alembic migrations, tests,
                      scripts/llm_smoke.py, scripts/fake_jira.py,
                      scripts/seed_demo.py (dashboard demo data),
                      scripts/fake_llm.py, scripts/kb_backfill.py
 deploy/connectors/   connector documents for docker compose
 web/                 React SPA, served by nginx (which also proxies /api)
-deploy/helm/         Helm chart (api + web + ingress; migrations run in an initContainer)
+deploy/helm/         Helm chart (web + api + agent + ingress; migrations run in an initContainer)
 local-dev/           kind cluster + Taskfile to run the chart locally
 docs/                setup guides
 .github/workflows/   CI: lint, tests, chart lint, e2e on compose and on kind

@@ -4,6 +4,14 @@ Every integration the portal talks to is a **connector**: a typed, configurable 
 hard-coded settings. This page lists all of them, built and planned. The same list drives
 **Admin → Connectors**, where planned types show as disabled "Planned (Phase N)" cards.
 
+**Where each connector runs.** `llm` and `embeddings` run in the **api** pod (the agent pod
+gets them too: it calls the LLM). Every other
+built type (kubernetes, argocd, jenkins, prometheus, loki, elasticsearch, cloudwatch, aws,
+nexus_iq, bitbucket, azure_devops) runs in the **agent** pod: its tools, its approved changes and
+its "Test connection" (the api queues the test and shows the agent's answer). The chart mounts a
+connector's `secretRef` Secret only into the pod it runs in, so the api never holds the agent's
+credentials. Secrets saved in the UI are encrypted by the api and decrypted where they're used.
+
 **Where connectors are defined** (see PLAN.md §2 "Connectors"):
 
 - **Git**: `connectors:` in the Helm values, rendered into a ConfigMap. Read-only in the UI
@@ -343,8 +351,9 @@ and put the token in the Secret named by `secretRef`.
 
 **The cluster the portal runs in** needs no token: set `in_cluster: true` and, in the chart,
 `agent.kubernetes.enabled: true` (and `agent.kubernetes.namespaces` to limit it to Roles in
-those namespaces). The chart then creates the same read-only rules for the portal's
-ServiceAccount and mounts its token in the api and worker pods (it is not mounted otherwise).
+those namespaces). The chart then creates the same read-only rules for the agent's own
+ServiceAccount and mounts its token in the agent pod only (the api's ServiceAccount has no
+cluster permissions and no token).
 
 ```yaml
 connectors:

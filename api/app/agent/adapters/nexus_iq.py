@@ -194,6 +194,7 @@ async def test(_: Any, config: BaseModel, secrets: dict[str, str]) -> CheckResul
 BUILDERS["nexus_iq"] = build
 
 TYPE = ConnectorType(
+    runs_in="agent",
     name="nexus_iq",
     label="Sonatype Nexus IQ",
     description="Policy reports for CVE triage: vulnerable components, the version that fixes "

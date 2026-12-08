@@ -170,7 +170,7 @@ async def propose(ctx: ToolContext, tool: str, a: dict[str, Any]) -> str:
            "summary": proposal.summary[:300]}, internal=True, touch=False)  # fmt: skip
     await session.commit()
     if proposal.approval_mode == "auto":
-        await execute(session, settings, action, None, ctx.transports)
+        await execute(session, settings, action, ctx.transports)
         if action.status != "done":
             raise ToolError(f"change #{action.number} failed: {action.error}")
         return (f"Change #{action.number} was made (this connector runs changes without "
@@ -218,35 +218,112 @@ def expired(action: Any, settings: Any) -> bool:
     return action.status == "proposed" and age > timedelta(hours=settings.agent_action_ttl_hours)
 
 
-async def execute(
-    session: AsyncSession, settings: Any, action: Any, user_id: Any, transports: dict | None
-) -> None:
-    """Run an approved (or auto) action; it ends done or failed. Commits."""
+# A person decides in the api; the agent container does the work. They only share Postgres:
+# approve() / request_undo() set the status, claim() and perform() (agent) pick it up.
+PENDING = ("approved", "running", "undoing")  # the agent still has to finish these
+
+
+async def approve(session: AsyncSession, settings: Any, action: Any, user_id: Any) -> None:
     from app.agent.runner import agent_enabled
 
     if not await agent_enabled(session):
         raise ActionError(409, "the diagnosis agent is switched off")
-    conn = await _connector(session, settings, action)
-    spec = SPECS[action.tool]
-    now = datetime.now(UTC)
-    if user_id is not None:
-        action.decided_by_id, action.decided_at = user_id, now
-    action.status = "running"
+    await _connector(session, settings, action)
+    action.status, action.decided_by_id, action.decided_at = "approved", user_id, datetime.now(UTC)
     await session.commit()
+
+
+async def request_undo(session: AsyncSession, action: Any, user_id: Any) -> None:
+    if SPECS[action.tool].undo is None:
+        raise ActionError(409, "this kind of change can't be undone from the portal")
+    action.status, action.undone_by_id, action.error = "undoing", user_id, None
+    await session.commit()
+
+
+async def claim(session: AsyncSession) -> Any:
+    """The next approved change or undo for this agent process (SKIP LOCKED: several agent
+    replicas never take the same one). Commits."""
+    from app.models import AgentAction
+
+    action = await session.scalar(
+        select(AgentAction)
+        .where(AgentAction.status.in_(("approved", "undoing")))
+        .order_by(AgentAction.decided_at.nulls_last(), AgentAction.created_at)
+        .limit(1)
+        .with_for_update(skip_locked=True, of=AgentAction)
+    )
+    if action is None:
+        return None
+    if action.status == "approved":
+        action.status = "running"
+    await session.commit()
+    return action
+
+
+async def perform(session: AsyncSession, settings: Any, action: Any, transports: dict | None):
+    """Agent side: run a claimed change ("running") or its undo ("undoing"). Commits."""
+    if action.status == "undoing":
+        await undo(session, settings, action, transports)
+    else:
+        await execute(session, settings, action, transports)
+
+
+async def reap(session: AsyncSession, older_than_seconds: int) -> int:
+    """Changes left "running" by an agent process that died: mark them failed (they may or may
+    not have been made, so say so)."""
+    from app.models import AgentAction
+
+    cutoff = datetime.now(UTC) - timedelta(seconds=older_than_seconds)
+    stale = (
+        await session.scalars(
+            select(AgentAction).where(
+                AgentAction.status == "running", AgentAction.decided_at < cutoff
+            )
+        )
+    ).all()
+    for action in stale:
+        action.status, action.finished_at = "failed", datetime.now(UTC)
+        action.error = "the agent stopped while making this change; check the target system"
+        await _event(session, action, action.decided_by_id, "failed")
+    await session.commit()
+    return len(stale)
+
+
+async def _client(session: AsyncSession, settings: Any, action: Any, transports: dict | None):
+    conn = await _connector(session, settings, action)
     client = BUILDERS[action.connector_type](
         conn.config, conn.secrets, (transports or {}).get(action.connector_type)
     )
+    return conn, client
+
+
+async def _close(client: Any) -> None:
+    close = getattr(client, "aclose", None)
+    if close is not None:
+        await close()
+
+
+async def execute(session: AsyncSession, settings: Any, action: Any, transports: dict | None):
+    """Make an approved (or auto) change; it ends done or failed. Commits. The kill switch and
+    the connector's allow_writes are checked again here, at the moment it runs."""
+    from app.agent.runner import agent_enabled
+
+    client = None
     try:
-        action.result = await spec.execute(client, conn.config, dict(action.payload))
+        if not await agent_enabled(session):
+            raise ActionError(409, "the diagnosis agent was switched off before it ran")
+        action.status = "running"
+        await session.commit()
+        conn, client = await _client(session, settings, action, transports)
+        action.result = await SPECS[action.tool].execute(client, conn.config, dict(action.payload))
         action.status, action.error = "done", None
-    except ToolError as exc:
+    except (ToolError, ActionError) as exc:
         action.status, action.error = "failed", str(exc)[:2000]
     finally:
-        close = getattr(client, "aclose", None)
-        if close is not None:
-            await close()
+        if client is not None:
+            await _close(client)
     action.finished_at = datetime.now(UTC)
-    await _event(session, action, user_id, action.status)
+    await _event(session, action, action.decided_by_id, action.status)
     await session.commit()
 
 
@@ -256,26 +333,23 @@ async def reject(session: AsyncSession, action: Any, user_id: Any) -> None:
     await session.commit()
 
 
-async def undo(
-    session: AsyncSession, settings: Any, action: Any, user_id: Any, transports: dict | None
-) -> str:
-    spec = SPECS[action.tool]
-    if spec.undo is None:
-        raise ActionError(409, "this kind of change can't be undone from the portal")
-    conn = await _connector(session, settings, action)
-    client = BUILDERS[action.connector_type](
-        conn.config, conn.secrets, (transports or {}).get(action.connector_type)
-    )
+async def undo(session: AsyncSession, settings: Any, action: Any, transports: dict | None):
+    """Decline/abandon the PR and delete the branch, or cancel the Jenkins run. On failure the
+    change stays "done" with the error, so it can be retried."""
+    client = None
     try:
-        message = await spec.undo(client, conn.config, dict(action.payload), action.result or {})
-    except ToolError as exc:
-        raise ActionError(502, str(exc)) from exc
+        conn, client = await _client(session, settings, action, transports)
+        message = await SPECS[action.tool].undo(
+            client, conn.config, dict(action.payload), action.result or {}
+        )
+    except (ToolError, ActionError) as exc:
+        action.status, action.error, action.undone_by_id = "done", f"undo failed: {exc}", None
+        await session.commit()
+        return
     finally:
-        close = getattr(client, "aclose", None)
-        if close is not None:
-            await close()
-    action.status, action.undone_by_id, action.undone_at = "undone", user_id, datetime.now(UTC)
+        if client is not None:
+            await _close(client)
+    action.status, action.undone_at, action.error = "undone", datetime.now(UTC), None
     action.result = {**(action.result or {}), "undo": message}
-    await _event(session, action, user_id, "undone")
+    await _event(session, action, action.undone_by_id, "undone")
     await session.commit()
-    return message

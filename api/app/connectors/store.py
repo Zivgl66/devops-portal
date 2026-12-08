@@ -94,10 +94,19 @@ class Resolved:
     config: BaseModel
     secrets: dict[str, str] = field(default_factory=dict)
     error: str | None = None  # set when it couldn't be loaded; such connectors aren't used
+    # secret fields a Git connector's secretRef names. Agent connectors' Secrets are mounted in
+    # the agent pod only, so the api counts a named one as set without reading it.
+    declared: frozenset[str] = frozenset()
 
     def secret_state(self) -> dict[str, bool]:
         kind = REGISTRY.get(self.type)
-        return {f: bool(self.secrets.get(f)) for f in (kind.secret_fields if kind else ())}
+        if kind is None:
+            return {}
+        held_by_agent = kind.runs_in == "agent"
+        return {
+            f: bool(self.secrets.get(f)) or (held_by_agent and f in self.declared)
+            for f in kind.secret_fields
+        }
 
 
 def validate_config(type_name: str, config: dict[str, Any]) -> BaseModel:
@@ -177,8 +186,10 @@ def load_git(settings: Settings) -> list[Resolved]:
                     secrets = (
                         read_secret_ref(settings, doc.spec.secretRef) if doc.spec.secretRef else {}
                     )
+                    declared = frozenset(doc.spec.secretRef.keys) if doc.spec.secretRef else ()
                     out.append(Resolved(doc.metadata.name, doc.spec.type, "git",
-                                        doc.spec.enabled, config, secrets))  # fmt: skip
+                                        doc.spec.enabled, config, secrets,
+                                        declared=frozenset(declared)))  # fmt: skip
                 except (ValidationError, ConnectorError) as exc:
                     out.append(_broken(name, str((item.get("spec") or {}).get("type", "?")), exc))
     return out

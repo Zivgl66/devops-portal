@@ -5,7 +5,6 @@ description = "DevOps portal API"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
-    "uvicorn[standard]>=0.32",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "sqlalchemy[asyncio]>=2.0.36",
@@ -22,6 +21,10 @@ dependencies = [
 ]
 
 [dependency-groups]
+# the api image's web server; the agent image (no HTTP server) leaves it out
+server = [
+    "uvicorn[standard]>=0.32",
+]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
@@ -30,6 +33,7 @@ dev = [
 
 [tool.uv]
 package = false
+default-groups = ["dev", "server"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

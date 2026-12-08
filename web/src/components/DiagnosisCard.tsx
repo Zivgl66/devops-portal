@@ -21,6 +21,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { useApi } from "../auth/useMe";
 import {
   ACTION_STATUS,
+  actionPending,
   RUN_STATUS,
   actionLink,
   describeStep,
@@ -196,17 +197,21 @@ export function DiagnosisCard({ ticketKey }: { ticketKey: string }) {
   const agent = useQuery({
     queryKey,
     queryFn: () => api<AgentState>(`/api/tickets/${ticketKey}/agent`),
-    refetchInterval: (q) => (q.state.data?.runs[0] && isActive(q.state.data.runs[0].status) ? 1_500 : false),
+    refetchInterval: (q) => {
+      const latest = q.state.data?.runs[0];
+      // a run in progress, or a change the agent container is still making
+      return latest && (isActive(latest.status) || latest.actions.some(actionPending)) ? 1_500 : false;
+    },
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sharing, setSharing] = useState<string | null>(null);
 
   const run: AgentRun | undefined = agent.data?.runs[0];
-  // when a run finishes, its internal note lands on the ticket: refresh the activity
+  // when a run (or a change the agent makes) finishes, it lands on the ticket: refresh the activity
   const wasActive = useRef(false);
   useEffect(() => {
-    const active = run ? isActive(run.status) : false;
+    const active = run ? isActive(run.status) || run.actions.some(actionPending) : false;
     if (wasActive.current && !active) void queryClient.invalidateQueries({ queryKey: ["ticket", ticketKey] });
     wasActive.current = active;
   }, [run, queryClient, ticketKey]);

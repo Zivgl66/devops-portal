@@ -59,15 +59,17 @@ tasks:
       - kind create cluster --config kind-config.yaml --wait 180s
 
   images:
-    desc: Build the api and web images and load them (and Postgres) into kind
+    desc: Build the api, agent and web images and load them (and Postgres) into kind
     cmds:
-      - docker build -t devops-portal-api:{{.TAG}} ../api
+      - docker build --target api -t devops-portal-api:{{.TAG}} ../api
+      - docker build --target agent -t devops-portal-agent:{{.TAG}} ../api
       - docker build -t devops-portal-web:{{.TAG}} ../web
       - docker image inspect {{.POSTGRES_IMAGE}} > /dev/null 2>&1 || docker pull {{.POSTGRES_IMAGE}}
       - docker image inspect {{.MAILPIT_IMAGE}} > /dev/null 2>&1 || docker pull {{.MAILPIT_IMAGE}}
       - >-
         kind load docker-image --name {{.CLUSTER}}
-        devops-portal-api:{{.TAG}} devops-portal-web:{{.TAG}} {{.POSTGRES_IMAGE}} {{.MAILPIT_IMAGE}}
+        devops-portal-api:{{.TAG}} devops-portal-agent:{{.TAG}} devops-portal-web:{{.TAG}}
+        {{.POSTGRES_IMAGE}} {{.MAILPIT_IMAGE}}
 
   namespace:
     internal: true
@@ -121,9 +123,9 @@ tasks:
     cmds:
       - task: images
       - task: deploy
-      - "{{.KUBECTL}} rollout restart deployment/{{.RELEASE}}-api deployment/{{.RELEASE}}-worker deployment/{{.RELEASE}}-web deployment/fake-jira deployment/fake-llm deployment/fake-ops"
+      - "{{.KUBECTL}} rollout restart deployment/{{.RELEASE}}-api deployment/{{.RELEASE}}-agent deployment/{{.RELEASE}}-web deployment/fake-jira deployment/fake-llm deployment/fake-ops"
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-api --timeout=180s"
-      - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-worker --timeout=180s"
+      - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-agent --timeout=180s"
       - "{{.KUBECTL}} rollout status deployment/{{.RELEASE}}-web --timeout=180s"
 
   status:
@@ -132,7 +134,7 @@ tasks:
       - "{{.KUBECTL}} get pods,svc,pvc"
 
   logs:
-    desc: "Follow logs: task logs -- api | worker | web | postgres"
+    desc: "Follow logs: task logs -- api | agent | web | postgres"
     cmds:
       - >-
         {{.KUBECTL}} logs -f --tail=100

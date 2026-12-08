@@ -1,5 +1,6 @@
 """Admin: integrations as connectors. Git-managed ones are read-only; secrets are write-only."""
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -171,16 +172,22 @@ async def delete_connector(
 async def test_connector(
     name: str, request: Request, _: AdminDep, session: SessionDep
 ) -> dict[str, Any]:
-    """Run the type's health check with the stored config and secrets (read-only calls)."""
+    """Run the type's health check with the stored config and secrets (read-only calls).
+    Agent connectors are tested by the agent container (only it holds their secrets): this
+    queues the check and waits for its answer."""
     settings = request.app.state.settings
     found = next((c for c in await store.load_all(session, settings) if c.name == name), None)
     if found is None:
         raise HTTPException(404, "connector not found")
+    override = request.app.state.connector_tests.get(found.type)  # tests
+    if found.error is None and override is None and REGISTRY[found.type].runs_in == "agent":
+        return await _test_in_agent(request, session, name)
     if found.error is not None:
         result = {"ok": False, "message": found.error}
     else:
-        tester = request.app.state.connector_tests.get(found.type) or REGISTRY[found.type].test
-        outcome = await tester(settings, found.config, found.secrets)
+        outcome = await (override or REGISTRY[found.type].test)(
+            settings, found.config, found.secrets
+        )
         result = {"ok": outcome.ok, "message": outcome.message}
     row = await session.get(ConnectorTest, name)
     now = datetime.now(UTC)
@@ -190,3 +197,27 @@ async def test_connector(
         row.ok, row.message, row.tested_at = result["ok"], result["message"], now
     await session.commit()
     return {**result, "tested_at": now}
+
+
+async def _test_in_agent(request: Request, session: SessionDep, name: str) -> dict[str, Any]:
+    settings = request.app.state.settings
+    now = datetime.now(UTC)
+    row = await session.get(ConnectorTest, name)
+    if row is None:
+        row = ConnectorTest(name=name, ok=False, message="", tested_at=None)
+        session.add(row)
+    row.requested_at = now
+    await session.commit()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + settings.connector_test_wait_seconds
+    while loop.time() < deadline:
+        await asyncio.sleep(0.5)
+        await session.refresh(row)
+        if row.tested_at is not None and row.tested_at >= now:
+            return {"ok": row.ok, "message": row.message, "tested_at": row.tested_at}
+    return {
+        "ok": False,
+        "message": "The agent hasn't answered yet (is the agent container running?). "
+        "The result shows here once it has.",
+        "tested_at": None,
+    }

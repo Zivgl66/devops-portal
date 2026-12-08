@@ -20,7 +20,9 @@ plan. Keep the phase status in README.md current.
 - Python scripts that edit files must use `encoding="utf-8"`: the default here is cp1252.
 - **`docker compose build` / `up --build` fails from Git Bash** ("failed to execute bake").
   Run it from the PowerShell tool. Plain `docker build` works anywhere.
-- Compose runs api, **worker**, web, db, **mailpit** (:8025), **fake-jira** (:8031) and
+- Compose runs **web**, **api** (with the background jobs loop in-process), **agent**
+  (`python -m app.agent`, image target `agent`; the only container with the agent connectors'
+  secrets), db, **mailpit** (:8025), **fake-jira** (:8031) and
   **fake-llm** (:8032, `api/scripts/fake_llm.py`; the `llm` connector in
   `deploy/connectors/compose.yaml` points at it). Email
   lands in Mailpit; `GET http://localhost:8025/api/v1/search?query=...` to check it in tests.
@@ -52,17 +54,23 @@ plan. Keep the phase status in README.md current.
 - API tests run each test in a rolled-back transaction (`tests/conftest.py`), so seeded
   migration data stays put. Use the `actors` fixture for signed-in personas.
 - Notifications: call `services.notify.notify()` inside the same transaction as the change
-  (it writes the bell row + email outbox + pg_notify). Never send email from the API process.
-- Background jobs live in `app/worker.py`; each takes an advisory lock or `SKIP LOCKED`, so
-  several workers are safe. Pass `now` into jobs (tests time-travel that way).
+  (it writes the bell row + email outbox + pg_notify). Never send email from a request handler.
+- Background jobs live in `app/worker.py` and run as a loop inside the api
+  (`PORTAL_BACKGROUND_JOBS=inprocess`; off in tests) or in `python -m app.worker`. Each takes an
+  advisory lock or `SKIP LOCKED`, so several processes are safe. Pass `now` into jobs (tests
+  time-travel that way).
 - Diagnosis agent (`app/agent/`): tools live in `tools.py`, one per connector capability, and
-  every result goes through `redact.clean()`. Tools that change things are built with
-  `actions.write_tool()` (a `WriteSpec`: prepare / execute / undo): calling one only records an
-  `AgentAction` proposal; it runs when a Contributor approves it (`/api/agent/actions/{id}/approve`,
-  in the API process) or at once if the connector's rule says `auto`. They're offered only when
-  the connector has `allow_writes`. PRs come only from `portal-agent/` branches; nothing merges
-  (`fake_ops` returns 403 on merge and tests assert no MERGE call). Runs execute in the worker
-  (`AgentPool`); tests call `runner.run_agent` directly with the fake LLM and `fake_k8s` /
-  `fake_ops` over ASGI transports.
+  every result goes through `redact.clean()`. It runs in its own container
+  (`python -m app.agent`, `service.py`: `AgentPool`, approved changes, connection tests); the
+  api and the agent share only Postgres. A connector type the agent uses needs
+  `runs_in="agent"` and an entry in the chart's `portal.agentConnectorTypes` (only the agent pod
+  gets its Secrets). Tools that change things are built with `actions.write_tool()` (a
+  `WriteSpec`: prepare / execute / undo): calling one only records an `AgentAction` proposal; the
+  api marks it approved and the agent makes it (`actions.claim` / `perform`), or at once if the
+  connector's rule says `auto`. They're offered only when the connector has `allow_writes`. PRs
+  come only from `portal-agent/` branches; nothing merges (`fake_ops` returns 403 on merge and
+  tests assert no MERGE call). Tests call `runner.run_agent` directly with the fake LLM and
+  `fake_k8s` / `fake_ops` over ASGI transports, and set `app.state.agent_inline` to do the
+  agent's part of an approval inside the request.
 - `Ticket.updated_at` means human activity: it's set by `record()`. Use `touch=False` for
   bookkeeping events.

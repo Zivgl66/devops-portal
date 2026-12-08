@@ -33,11 +33,13 @@ class Connector(Base):
 
 
 class ConnectorTest(Base):
-    """The last "Test connection" result per connector name (Git or UI)."""
+    """The last "Test connection" result per connector name (Git or UI). For agent connectors
+    the api sets requested_at and the agent container fills in the result."""
 
     __tablename__ = "connector_tests"
 
     name: Mapped[str] = mapped_column(String(63), primary_key=True)
     ok: Mapped[bool] = mapped_column(Boolean)
     message: Mapped[str] = mapped_column(Text)
-    tested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

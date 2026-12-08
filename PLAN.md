@@ -44,23 +44,25 @@ and a read-only diagnosis agent investigates new tickets and proposes a fix for 
  Browser (React SPA, MSAL login)
    │  Bearer token (Entra, aud = api://devops-portal)
    ▼
- ┌────────────── Kubernetes namespace: devops-portal ──────────────┐
- │  web (nginx, static SPA)        api (FastAPI, N replicas)       │
- │                                   │   ▲ SSE: notifications,     │
- │                                   │   │      chat streaming      │
- │                                   ▼   │                          │
- │  worker (background jobs) ◄── Postgres 16 + pgvector ──────────► │
- │   • emails (SES)               (data, job queue, LISTEN/NOTIFY, │
- │   • SLA timers                  embeddings)                     │
- │   • embeddings / summaries                                      │
- │   • Jira status sync                                            │
- │   • diagnosis agent runs ──► read-only adapters ──► k8s clusters,│
- │                                                    Argo CD,     │
- │                                                    Jenkins,     │
- │                                                    Prom/Loki,   │
- │                                                    ES/OpenSearch│
- │                                                    CloudWatch/AWS│
- └──────────────────────────────────────────────────────────────────┘
+ ┌──────────────── Kubernetes namespace: devops-portal ─────────────────┐
+ │  web (nginx, SPA,  ──/api──►  api (FastAPI, N replicas)              │
+ │   proxies /api)                • REST, SSE (notifications, chat)     │
+ │                                • background jobs loop (in-process):  │
+ │                                  email, SLA timers, auto-close,      │
+ │                                  Jira sync, KB summaries/embeddings  │
+ │                                  (or `worker`: backgroundJobs=separate)│
+ │                                      │  ▲                            │
+ │                                      ▼  │ LISTEN/NOTIFY              │
+ │                        Postgres 16 + pgvector (data, queues, vectors)│
+ │                                      ▲  │                            │
+ │                                      │  ▼  only shared channel       │
+ │  agent (own image + ServiceAccount; no Service, no ingress)          │
+ │   • diagnosis runs (SKIP LOCKED) ──► connectors ──► k8s, Argo CD,    │
+ │   • approved changes / undos                       Jenkins, Prom/Loki│
+ │   • "Test connection" for its connectors           ES, CloudWatch/AWS│
+ │   holds the agent connectors' Secrets              Nexus IQ, Bitbucket│
+ │                                                    Azure DevOps      │
+ └───────────────────────────────────────────────────────────────────────┘
         │                  │                      │
    LiteLLM proxy      AWS SES (email)       S3 / MinIO (attachments)
    → Bedrock Claude
@@ -251,7 +253,7 @@ namespace + deployment, Argo CD app, Jenkins job(s), Prometheus labels, Loki/ES 
 CloudWatch log group, AWS resource IDs. The agent starts from the ticket's service, so it knows
 where to look instead of searching everywhere.
 
-**How it runs.** It is a tool-use loop on the Messages API, run by the worker. It is self-hosted
+**How it runs.** It is a tool-use loop on the Messages API, run by the agent container. It is self-hosted
 because the tools need network access to on-prem clusters and Jenkins, and because Anthropic's
 hosted Managed Agents isn't available through Bedrock. Adaptive thinking, a per-run limit on tool
 calls and time, a cancel button, and one run per ticket at a time.
@@ -316,7 +318,7 @@ The agent can do more than read: it can **open pull requests** in Bitbucket or A
 - **`approvalMode`** decides what happens when the agent calls a write tool:
   - `required` (the default): the call becomes a **proposed action** on the ticket (the PR title,
     description and diff, or the job and its parameters), visible to Contributors. Nothing is
-    created, pushed or triggered until a Contributor clicks **Approve**; then the worker runs it
+    created, pushed or triggered until a Contributor clicks **Approve**; then the agent runs it
     with the connector's credentials. Reject discards it.
   - `auto`: the action runs immediately and appears on the ticket as an executed action, with an
     **undo/cancel** link where the target supports it (decline/close the PR and delete its branch,
@@ -469,6 +471,17 @@ Write tools don't exist yet; the loop refuses any tool marked `writes`.
   the ticket, after a Contributor approves it (and, with `auto` configured for that repo, without
   the approval step, with a working "close PR" undo); and an approved Jenkins rebuild runs and its
   result shows on the ticket.
+
+**As built: three containers** (web, api, agent; `split-containers`). The api runs the
+background jobs as an in-process loop by default (`api.backgroundJobs.mode: inprocess`; `separate`
+brings back a `worker` Deployment of the api image). The agent is its own image (Dockerfile target
+`agent`: no web server, no migrations) and Deployment (`python -m app.agent`) with its own
+ServiceAccount: it runs diagnoses, makes approved changes and their undos, and answers "Test
+connection" for its connector types. The api and the agent share only Postgres (status columns +
+SKIP LOCKED; the api waits briefly for the outcome). The chart mounts the agent connectors'
+Secrets and the cluster read token in the agent pod only; optional NetworkPolicies (api: ingress
+from web/ingress controller only; agent: no ingress). `api/tests/test_helm_chart.py` checks the
+split.
 
 ### Phase 6: Production hardening
 - Helm prod values, Argo CD Application, secrets (ExternalSecrets / your secret store), Postgres

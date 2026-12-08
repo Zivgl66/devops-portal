@@ -1,0 +1,88 @@
+{{- $component := dict "root" . "component" "agent" -}}
+# The diagnosis agent (`python -m app.agent`): queued runs, approved changes, connection tests
+# for its connectors. No Service: nothing calls it; it only talks to Postgres and the systems
+# its connectors point at. Safe to scale: every queue is claimed with SKIP LOCKED.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "portal.fullname" . }}-agent
+  labels:
+    {{- include "portal.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+spec:
+  replicas: {{ .Values.agent.replicas }}
+  selector:
+    matchLabels:
+      {{- include "portal.selector" $component | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "portal.selector" $component | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/connectors: {{ include (print $.Template.BasePath "/connectors.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "portal.agentServiceAccountName" . }}
+      # the read-only cluster access (templates/agent-rbac.yaml) is this pod's only
+      automountServiceAccountToken: {{ .Values.agent.kubernetes.enabled }}
+      # runs may be mid-call when the pod stops: give them a moment (unfinished runs are reaped)
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if .Values.agent.waitForMigrations.enabled }}
+      initContainers:
+        # The api's init container runs the migrations; this only reads alembic_version (it
+        # uses the api image, which has the migration scripts).
+        - name: wait-for-migrations
+          image: {{ include "portal.image" (dict "root" . "name" .Values.api.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "scripts.wait_for_schema", "--timeout", {{ .Values.agent.waitForMigrations.timeoutSeconds | quote }}]
+          {{- include "portal.env" (dict "root" . "values" .Values.agent) | nindent 10 }}
+          resources:
+            {{- toYaml .Values.agent.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- include "portal.dbCaMounts" . | nindent 12 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ include "portal.image" (dict "root" . "name" .Values.agent.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "portal.env" (dict "root" . "values" .Values.agent) | nindent 10 }}
+          # the loop touches /tmp/agent-heartbeat after each pass
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "app.agent", "--alive"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            {{- toYaml .Values.agent.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- include "portal.dbCaMounts" . | nindent 12 }}
+            {{- include "portal.connectorMounts" (dict "root" . "side" "agent") | nindent 12 }}
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        {{- include "portal.dbCaVolumes" . | nindent 8 }}
+        {{- include "portal.connectorVolumes" (dict "root" . "side" "agent") | nindent 8 }}
+      {{- with (.Values.agent.nodeSelector | default .Values.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (.Values.agent.tolerations | default .Values.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (.Values.agent.affinity | default .Values.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
