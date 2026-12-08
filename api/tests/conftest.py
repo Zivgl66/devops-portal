@@ -6,6 +6,7 @@ localhost:5433). Start it with `docker compose up -d db` from the repo root.
 
 import asyncio
 import os
+import secrets
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -37,9 +38,12 @@ from scripts import fake_llm
 
 TEST_DB_URL = os.environ.get(
     "PORTAL_TEST_DATABASE_URL",
-    "postgresql+asyncpg://portal:REDACTED@localhost:5433/devops_portal_test",
+    "postgresql+asyncpg://portal@localhost:5433/devops_portal_test",
 )
 API_DIR = Path(__file__).resolve().parents[1]
+# throwaway values made per run, so no secret-shaped literal sits in the repo
+DEV_AUTH_SECRET = secrets.token_urlsafe(32)
+LLM_KEY = secrets.token_hex(8)
 
 
 async def _recreate_database(url: str) -> None:
@@ -72,11 +76,11 @@ def make_settings(**overrides: Any) -> Settings:
         "env": "test",
         "database_url": TEST_DB_URL,
         "auth_mode": "dev",
-        "dev_auth_secret": "REDACTED",
+        "dev_auth_secret": DEV_AUTH_SECRET,
         # the assistant talks to scripts/fake_llm.py in-process (see make_assistant)
         "llm_provider": "litellm",
         "llm_base_url": "http://fake-llm",
-        "llm_api_key": "REDACTED",
+        "llm_api_key": LLM_KEY,
         "llm_embedding_model": "fake-embed",
         # no job loop in the api under test, and no agent container to wait for
         "background_jobs": "off",

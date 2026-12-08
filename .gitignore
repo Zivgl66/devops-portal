@@ -1,5 +1,6 @@
 # secrets / local config
 .env
+CLAUDE.local.md
 .env.*
 !.env.example
 

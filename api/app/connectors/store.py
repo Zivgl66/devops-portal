@@ -4,9 +4,9 @@ Three sources, highest priority first:
 
 1. **Git**: YAML documents in PORTAL_CONNECTORS_PATH (a file or a directory of *.yaml), rendered
    by the Helm chart from `values.yaml -> connectors` into a ConfigMap. Read-only in the UI.
-   Secrets come from `spec.secretRef`: a Kubernetes Secret mounted at
-   PORTAL_CONNECTORS_SECRETS_DIR/<secret name>/<key>, or the environment variable
-   PORTAL_SECRET_<SECRET_NAME>_<KEY> (upper case, "-" and "." become "_").
+   Secrets come from `spec.secretRef`: the environment variable PORTAL_SECRET_<SECRET_NAME>_<KEY>
+   (upper case, "-" and "." become "_") if set, else a Kubernetes Secret mounted at
+   PORTAL_CONNECTORS_SECRETS_DIR/<secret name>/<key>.
 2. **UI**: rows in the `connectors` table, created by admins. Secrets are encrypted with
    PORTAL_CONNECTORS_ENCRYPTION_KEY (Fernet) and never returned by the API.
 3. **env** (deprecated): the old PORTAL_LLM_* variables, as an implicit connector named "llm"
@@ -160,11 +160,12 @@ def _env_name(secret: str, key: str) -> str:
 def read_secret_ref(settings: Settings, ref: SecretRef) -> dict[str, str]:
     out = {}
     for field_name, key in ref.keys.items():
+        # an env var (set on purpose, e.g. a real key in .env) wins over a mounted file
         file = Path(settings.connectors_secrets_dir) / ref.name / key
-        if file.is_file():
-            out[field_name] = file.read_text(encoding="utf-8").strip()
-        elif value := os.environ.get(_env_name(ref.name, key)):
+        if value := os.environ.get(_env_name(ref.name, key)):
             out[field_name] = value
+        elif file.is_file():
+            out[field_name] = file.read_text(encoding="utf-8").strip()
     return out
 
 

@@ -3,8 +3,10 @@ embeddings, per-model HNSW indexes and the admin memory API."""
 
 import io
 import json
+import secrets
 import ssl
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from cryptography.fernet import Fernet
@@ -20,8 +22,12 @@ from app.llm.client import BedrockEmbedder, Embedder, EmbeddingsSpec, make_embed
 from app.models import KbEntry
 from app.services.assistant import HNSW_MAX_DIM, ensure_vector_index, vector_index_name
 from scripts import fake_llm
-from tests.conftest import Actors, make_assistant, make_settings
+from tests.conftest import LLM_KEY, Actors, make_assistant, make_settings
 from tests.test_assistant import approve, known_fix, resolve, run_draft
+
+# a password with characters that must be escaped in a URL (made per run)
+DB_PASSWORD = secrets.token_hex(4) + "@:/" + secrets.token_hex(4)
+DB_PASSWORD_IN_URL = quote(DB_PASSWORD, safe="")
 
 # --- external database settings ---------------------------------------------------------------
 
@@ -32,11 +38,14 @@ def test_database_url_from_parts_and_direct_host():
         database_port=5432,
         database_name="portal",
         database_user="portal_app",
-        database_password="REDACTED",
+        database_password=DB_PASSWORD,
         database_direct_host="portal.cluster-abc.eu-west-1.rds.amazonaws.com",
     )
     pooled = s.sqlalchemy_url()
-    assert pooled.startswith("postgresql+asyncpg://portal_app:REDACTED@portal.proxy-abc")
+    # the reserved characters are escaped in the URL
+    assert pooled.startswith(
+        f"postgresql+asyncpg://portal_app:{DB_PASSWORD_IN_URL}@portal.proxy-abc"
+    )
     assert pooled.endswith(":5432/portal")
     assert "@portal.cluster-abc" in s.sqlalchemy_url(direct=True)
 
@@ -113,7 +122,7 @@ def test_embeddings_connector_wins_over_the_llm_fallback():
     llm = make_settings()
     fallback = pick_embeddings(None, llm)
     assert fallback == EmbeddingsSpec(
-        provider="litellm", model="fake-embed", base_url="http://fake-llm", api_key="REDACTED"
+        provider="litellm", model="fake-embed", base_url="http://fake-llm", api_key=LLM_KEY
     )
     cfg = store.validate_config(
         "embeddings", {"provider": "bedrock", "model": "amazon.titan-embed-text-v2:0"}

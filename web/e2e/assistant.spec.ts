@@ -5,6 +5,7 @@ import { signInAs, signOut } from "./helpers";
 
 // Runs against the compose stack, where the llm connector points at scripts/fake_llm.py.
 test("a fix approved for the knowledge base deflects the next request", async ({ page, request }) => {
+  test.setTimeout(60_000); // the longest flow: a ticket, a fix, approval, then a second request
   const tag = `zephyr${Date.now().toString(36)}`;
   const fix = `Cleared the ${tag} build cache and raised the runner disk to 100 GB.`;
 

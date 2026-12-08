@@ -158,7 +158,7 @@ Keep the default branch protected in Bitbucket: the agent never pushes to it, an
 ### `azure_devops`: Azure DevOps / TFS (built)
 
 On-prem Azure DevOps Server / TFS and Azure DevOps Services. Yours is **Azure DevOps Server 2019
-Update 1** (build `2019 Update 1`): REST API **5.1** with personal access tokens.
+Update 1**: REST API **5.1** with personal access tokens.
 
 | Tool | What it does |
 | --- | --- |

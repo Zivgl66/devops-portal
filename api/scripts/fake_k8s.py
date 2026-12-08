@@ -7,6 +7,7 @@ Any bearer token is accepted, except "forbidden", which gets a 403 like a token 
     uvicorn scripts.fake_k8s:app --port 8033
 """
 
+import secrets
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Query
@@ -59,10 +60,14 @@ EVENTS = {
     ],
 }  # fmt: skip
 
+# The app logs its database URL with a password in it (random, so nothing secret-shaped sits
+# in the repo); the agent must redact it before the model or a person sees it.
+LEAKED_PASSWORD = secrets.token_hex(8)
+
 LOGS = {
     ("checkout-api-7d9f8b6c5-x2k4p", True): (
         "2026-12-07T09:59:58Z INFO starting checkout-api 1.4.2\n"
-        "2026-12-07T09:59:58Z INFO connecting to postgres://checkout:REDACTED@db:5432/checkout\n"
+        f"2026-12-07T09:59:58Z INFO connecting to postgres://checkout:{LEAKED_PASSWORD}@db:5432/checkout\n"
         "2026-12-07T09:59:59Z ERROR config: required variable PAYMENTS_API_URL is not set\n"
     ),
     ("checkout-api-7d9f8b6c5-x2k4p", False): "",

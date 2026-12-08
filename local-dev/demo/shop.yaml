@@ -30,9 +30,9 @@ spec:
             - python
             - -c
             - |
-              import sys, time
+              import secrets, sys, time
               print("INFO starting checkout-api 1.4.2", flush=True)
-              print("INFO connecting to postgres://checkout:REDACTED@db:5432/checkout", flush=True)
+              print(f"INFO connecting to postgres://checkout:{secrets.token_hex(8)}@db:5432/checkout", flush=True)
               time.sleep(2)
               print("ERROR config: required variable PAYMENTS_API_URL is not set", flush=True)
               sys.exit(1)

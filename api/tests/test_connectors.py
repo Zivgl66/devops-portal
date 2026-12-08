@@ -1,6 +1,7 @@
 """Connectors: schema validation, Git > UI > env precedence, secrets never echoed, admin API."""
 
 import json
+import secrets
 
 import pytest
 from cryptography.fernet import Fernet
@@ -11,10 +12,10 @@ from app.connectors import store
 from app.connectors.types import CheckResult
 from app.models import Connector
 from scripts import fake_llm
-from tests.conftest import Actors, make_settings
+from tests.conftest import LLM_KEY, Actors, make_settings
 
 KEY = Fernet.generate_key().decode()
-SECRET = "REDACTED"
+SECRET = secrets.token_hex(12)
 URL = "/api/admin/connectors"
 
 
@@ -91,7 +92,7 @@ async def test_env_settings_show_as_a_deprecated_connector(actors):
     assert env["source"] == "env" and env["in_use"] is True
     assert env["config"]["base_url"] == "http://fake-llm"
     assert env["secrets"]["api_key"] is True
-    assert "REDACTED" not in json.dumps(rows)
+    assert LLM_KEY not in json.dumps(rows)
 
 
 # --- UI connectors ---------------------------------------------------------------------------
@@ -210,6 +211,18 @@ def test_secret_ref_reads_env_vars(monkeypatch, tmp_path):
     settings = make_settings(connectors_secrets_dir=str(tmp_path))
     ref = store.SecretRef(name="llm-gateway", keys={"api_key": "token"})
     assert store.read_secret_ref(settings, ref) == {"api_key": "from-env"}
+
+
+def test_an_env_var_wins_over_a_mounted_secret(monkeypatch, tmp_path):
+    (tmp_path / "llm-gateway").mkdir()
+    (tmp_path / "llm-gateway" / "token").write_text("from-file\n", encoding="utf-8")
+    settings = make_settings(connectors_secrets_dir=str(tmp_path))
+    ref = store.SecretRef(name="llm-gateway", keys={"api_key": "token"})
+    assert store.read_secret_ref(settings, ref) == {"api_key": "from-file"}
+    monkeypatch.setenv("PORTAL_SECRET_LLM_GATEWAY_TOKEN", "from-env")
+    assert store.read_secret_ref(settings, ref) == {"api_key": "from-env"}
+    monkeypatch.setenv("PORTAL_SECRET_LLM_GATEWAY_TOKEN", "")  # empty = not set
+    assert store.read_secret_ref(settings, ref) == {"api_key": "from-file"}
 
 
 def test_pick_prefers_the_connector_named_after_its_type():

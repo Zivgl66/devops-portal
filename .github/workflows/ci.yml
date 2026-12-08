@@ -18,7 +18,7 @@ jobs:
         image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: portal
-          POSTGRES_PASSWORD: REDACTED
+          POSTGRES_HOST_AUTH_METHOD: trust # local to the runner
           POSTGRES_DB: postgres
         ports: ["5433:5432"]
         options: >-
@@ -37,7 +37,7 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest
         env:
-          PORTAL_TEST_DATABASE_URL: postgresql+asyncpg://portal:REDACTED@localhost:5433/devops_portal_test
+          PORTAL_TEST_DATABASE_URL: postgresql+asyncpg://portal@localhost:5433/devops_portal_test
 
   web:
     runs-on: ubuntu-latest

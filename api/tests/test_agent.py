@@ -2,6 +2,10 @@
 the kill switch, auto-run, redaction and the namespace guard."""
 
 import asyncio
+import base64
+import os
+import secrets
+import string
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -19,7 +23,7 @@ from scripts import fake_k8s
 from tests.conftest import Actors
 from tests.test_tickets import PROBLEM
 
-TOKEN = "REDACTED"
+TOKEN = secrets.token_hex(12)
 
 
 def kube() -> httpx.ASGITransport:
@@ -104,7 +108,7 @@ async def test_agent_diagnoses_a_crash_loop(env, db):
     assert "PAYMENTS_API_URL" in run["result"] and "CrashLoopBackOff" in run["result"]
     assert "Back-off restarting" in run["result"]  # the Warning event, not a routine one
     # the password in the log's connection string never reached the model or the run log
-    assert all("REDACTED" not in (s["output"] or "") for s in run["steps"])
+    assert all(fake_k8s.LEAKED_PASSWORD not in (s["output"] or "") for s in run["steps"])
     assert "[REDACTED]@db" in run["steps"][-2]["output"]
 
     # the result is an internal note: the team sees it, the requester doesn't
@@ -334,18 +338,27 @@ async def test_stale_runs_are_failed(env, db):
 
 
 def test_redaction():
+    # every secret is made at run time, so nothing secret-shaped sits in the source
+    def b64(n: int) -> str:
+        return base64.urlsafe_b64encode(os.urandom(n)).decode().rstrip("=")
+
+    bearer, db_password = secrets.token_hex(10), secrets.token_hex(6)
+    aws_secret = base64.b64encode(os.urandom(15)).decode()
+    aws_key = "AKIA" + "".join(secrets.choice(string.ascii_uppercase) for _ in range(16))
+    jwt = ".".join(["eyJ" + b64(15), "eyJ" + b64(15), b64(15)])
+    key_body = b64(24)
+    pem = "-----BEGIN RSA " + "PRIVATE KEY-----"
     text = (
-        "Authorization: Bearer REDACTED\n"
-        "postgres://app:REDACTED@db:5432/x\n"
-        "AWS_SECRET_ACCESS_KEY=REDACTED\n"
-        "key REDACTED\n"
-        "jwt REDACTED\n"
-        "-----BEGIN REDACTED-----\nMIIB\n-----END REDACTED-----\n"
+        f"Authorization: Bearer {bearer}\n"
+        f"postgres://app:{db_password}@db:5432/x\n"
+        f"AWS_SECRET_ACCESS_KEY={aws_secret}\n"
+        f"key {aws_key}\n"
+        f"jwt {jwt}\n"
+        f"{pem}\n{key_body}\n{pem.replace('BEGIN', 'END')}\n"
         "ok line"
     )
     out = redact(text)
-    for secret in ("REDACTED", "REDACTED", "REDACTED", "REDACTED",
-                   "REDACTED", "MIIB"):  # fmt: skip
+    for secret in (bearer, db_password, aws_secret, aws_key, jwt.split(".")[2], key_body):
         assert secret not in out
     assert "ok line" in out and "postgres://[REDACTED]@db" in out
 

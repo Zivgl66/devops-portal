@@ -1,3 +1,6 @@
+import logging
+import os
+import secrets
 from functools import lru_cache
 from typing import Literal
 
@@ -14,10 +17,13 @@ class Settings(BaseSettings):
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        # A folder of files named like the env vars (portal_dev_auth_secret, ...): local stacks
+        # generate their secrets there (scripts/dev_secrets.py) instead of hard-coding them.
+        secrets_dir=os.environ.get("PORTAL_SETTINGS_DIR") or None,
     )
 
     env: Literal["development", "test", "production"] = "development"
-    database_url: str = "postgresql+asyncpg://portal:REDACTED@localhost:5433/devops_portal"
+    database_url: str = "postgresql+asyncpg://portal@localhost:5433/devops_portal"
     # An external database (AWS RDS) by parts; when database_host is set these win over the URL.
     database_host: str = ""
     database_port: int = 5432
@@ -37,7 +43,8 @@ class Settings(BaseSettings):
 
     # --- auth ---
     auth_mode: Literal["entra", "dev"] = "dev"
-    dev_auth_secret: SecretStr = SecretStr("REDACTED")
+    # Signs dev sign-in tokens. Empty = a random one per process (sign-ins end on restart).
+    dev_auth_secret: SecretStr = SecretStr("")
     entra_tenant_id: str = ""
     entra_client_id: str = ""
     entra_api_scope: str = ""
@@ -183,6 +190,11 @@ class Settings(BaseSettings):
     def _check_auth(self) -> "Settings":
         if self.auth_mode == "dev" and self.env == "production":
             raise ValueError("PORTAL_AUTH_MODE=dev is not allowed when PORTAL_ENV=production")
+        if self.auth_mode == "dev" and not self.dev_auth_secret.get_secret_value():
+            logging.getLogger(__name__).warning(
+                "PORTAL_DEV_AUTH_SECRET is not set: using a random one for this process"
+            )
+            self.dev_auth_secret = SecretStr(secrets.token_urlsafe(32))
         if self.auth_mode == "dev" and len(self.dev_auth_secret.get_secret_value()) < 32:
             raise ValueError("PORTAL_DEV_AUTH_SECRET must be at least 32 characters")
         if self.auth_mode == "entra" and not (self.entra_tenant_id and self.entra_client_id):

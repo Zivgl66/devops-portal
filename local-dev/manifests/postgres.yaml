@@ -1,15 +1,5 @@
 # In-cluster Postgres (with pgvector) for local development only.
-# Credentials are throwaway and live in plain text on purpose.
-apiVersion: v1
-kind: Secret
-metadata:
-  name: postgres
-type: Opaque
-stringData:
-  POSTGRES_USER: portal
-  POSTGRES_PASSWORD: REDACTED
-  POSTGRES_DB: devops_portal
----
+# Its credentials are the Secret "postgres", generated with a random password by `task secret`.
 apiVersion: v1
 kind: Service
 metadata:

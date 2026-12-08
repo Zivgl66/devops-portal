@@ -59,7 +59,7 @@ test("the diagnosis agent investigates a ticket and its result can be shared", a
   await steps.getByText(/Read container logs/).click();
   // (CloudWatch returns the same line, redacted as well)
   await expect(steps.getByText(/postgres:\/\/\[REDACTED\]@db/).first()).toBeVisible();
-  await expect(page.getByText("REDACTED")).toHaveCount(0);
+  await expect(page.getByText(/postgres:\/\/checkout:/)).toHaveCount(0);
 
   // the result is also an internal note on the ticket
   await expect(page.getByRole("region", { name: "Activity" }).getByText(/Diagnosis agent/)).toBeVisible();

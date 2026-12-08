@@ -1,6 +1,8 @@
 """The agent's adapters against scripts/fake_ops.py: end to end through the run loop with
 the fake LLM, plus each type's connection test."""
 
+import secrets
+
 import httpx
 import pytest
 
@@ -274,7 +276,7 @@ ES_INFRA = {"elasticsearch": {"index": "logs-shop-*", "filter": 'service.name:"c
 
 async def test_elasticsearch_in_a_run(env, db):
     actors, app = env
-    await add_connector(actors, "elasticsearch", ES, {"api_key": "REDACTED"})
+    await add_connector(actors, "elasticsearch", ES, {"api_key": secrets.token_hex(4)})
     key = await mapped_ticket(actors, ES_INFRA)
     result = await run(app, db, actors, key)
     s = step(result, "es_search")
@@ -506,7 +508,7 @@ async def test_aws_connection_tests(monkeypatch):
 # --- Nexus IQ -----------------------------------------------------------------------------------
 
 IQ = {"base_url": f"{OPS}/nexus_iq"}
-IQ_SECRETS = {"user": "tokenuser", "password": "REDACTED"}
+IQ_SECRETS = {"user": "portal-agent", "password": secrets.token_hex(6)}
 
 
 async def test_nexus_iq_triage():

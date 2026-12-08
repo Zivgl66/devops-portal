@@ -9,20 +9,22 @@
 #   fake-llm   http://localhost:8032   (a stand-in for the LiteLLM proxy; see deploy/connectors)
 #   fake-k8s   http://localhost:8033   (a read-only Kubernetes API with a crash-looping pod)
 #   fake-ops   http://localhost:8034   (Argo CD, Jenkins, Prometheus... stand-ins for the agent)
-#   db         localhost:5433          (postgres / pgvector, user+password "portal")
+#   db         localhost:5433          (postgres / pgvector, user "portal", no password: trust auth)
 # All ports bind to 127.0.0.1 only. Any PORTAL_* value can be overridden in .env.
+# No secrets live here: the `secrets` service generates random ones into a volume on first start
+# (api/scripts/dev_secrets.py). `docker compose down -v` throws them away with the data.
 name: devops-portal
 
 x-env: &env
-  PORTAL_DATABASE_URL: postgresql+asyncpg://portal:REDACTED@db:5432/devops_portal
+  PORTAL_DATABASE_URL: postgresql+asyncpg://portal@db:5432/devops_portal
+  # generated settings (dev sign-in secret, connector encryption key, Jira token)
+  PORTAL_SETTINGS_DIR: /run/portal/settings
   PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:-http://localhost:3030}
   # integrations as connectors (deploy/connectors/compose.yaml): the LLM is the fake gateway
-  # unless .env sets PORTAL_LLM_*; the key reaches the connector's secretRef through this
+  # unless .env sets PORTAL_LLM_*; a real key reaches the connector's secretRef through this
+  # (empty = the generated one in the dev-secrets volume)
   PORTAL_CONNECTORS_PATH: /etc/portal/connectors
-  PORTAL_SECRET_LLM_GATEWAY_API_KEY: ${PORTAL_LLM_API_KEY:-REDACTED}
-  # local-only key for connector secrets saved in the admin UI (the api encrypts, the agent
-  # decrypts the agent connectors' ones)
-  PORTAL_CONNECTORS_ENCRYPTION_KEY: ${PORTAL_CONNECTORS_ENCRYPTION_KEY:-REDACTED}
+  PORTAL_SECRET_LLM_GATEWAY_API_KEY: ${PORTAL_LLM_API_KEY:-}
 
 x-portal: &portal
   env_file:
@@ -32,11 +34,23 @@ x-portal: &portal
     - ./deploy/connectors:/etc/portal/connectors:ro
 
 services:
+  # writes random dev secrets into the `dev-secrets` volume once (kept across restarts)
+  secrets:
+    build:
+      context: ./api
+      target: api
+    image: devops-portal-api:latest
+    user: root
+    command: ["python", "-m", "scripts.dev_secrets", "compose", "/run/portal"]
+    volumes:
+      - dev-secrets:/run/portal
+
   db:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: portal
-      POSTGRES_PASSWORD: REDACTED
+      # local only (the port binds to 127.0.0.1): no password to keep in the repo
+      POSTGRES_HOST_AUTH_METHOD: trust
       POSTGRES_DB: devops_portal
     ports:
       - "127.0.0.1:5433:5432"
@@ -62,7 +76,6 @@ services:
       PORTAL_EMAIL_FROM: "${PORTAL_EMAIL_FROM:-DevOps Portal <devops-portal@example.dev>}"
       PORTAL_JIRA_BASE_URL: ${PORTAL_JIRA_BASE_URL:-http://fake-jira:8080}
       PORTAL_JIRA_BROWSE_URL: ${PORTAL_JIRA_BROWSE_URL:-http://localhost:8031}
-      PORTAL_JIRA_TOKEN: ${PORTAL_JIRA_TOKEN:-REDACTED}
       PORTAL_JIRA_DEFAULT_PROJECT: ${PORTAL_JIRA_DEFAULT_PROJECT:-OPS}
       # email, SLA, auto-close, Jira sync and the knowledge base run inside the api
       PORTAL_BACKGROUND_JOBS: inprocess
@@ -73,7 +86,11 @@ services:
     volumes:
       - attachments:/data/attachments
       - ./deploy/connectors:/etc/portal/connectors:ro
+      - { type: volume, source: dev-secrets, target: /run/portal/settings, read_only: true, volume: { subpath: settings } }
+      - { type: volume, source: dev-secrets, target: /etc/portal/secrets, read_only: true, volume: { subpath: api-secrets } }
     depends_on:
+      secrets:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
     healthcheck:
@@ -90,10 +107,11 @@ services:
     image: devops-portal-agent:latest
     environment:
       <<: *env
-      # only the agent gets the agent connectors' secrets (fake cluster, fake ops systems)
-      PORTAL_SECRET_FAKE_K8S_TOKEN: REDACTED
-      PORTAL_SECRET_FAKE_OPS_TOKEN: REDACTED
-      PORTAL_SECRET_FAKE_OPS_USER: portal-agent
+    # only the agent gets the agent connectors' secrets (fake cluster, fake ops systems)
+    volumes:
+      - ./deploy/connectors:/etc/portal/connectors:ro
+      - { type: volume, source: dev-secrets, target: /run/portal/settings, read_only: true, volume: { subpath: settings } }
+      - { type: volume, source: dev-secrets, target: /etc/portal/secrets, read_only: true, volume: { subpath: agent-secrets } }
     depends_on:
       api:
         condition: service_healthy # the api runs the migrations
@@ -158,3 +176,4 @@ services:
 volumes:
   db-data:
   attachments:
+  dev-secrets:

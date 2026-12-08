@@ -126,7 +126,7 @@ CATALOG: list[Entry] = [
         5,
         "On-prem Azure DevOps Server / TFS (or Services): a collection URL (e.g. "
         "https://tfs.example/tfs/DefaultCollection), a PAT and api_version (5.1 for Azure DevOps "
-        "Server 2019, 2019 Update 1). Reads files and commits; proposes a PR from its own "
+        "Server 2019 Update 1). Reads files and commits; proposes a PR from its own "
         "portal-agent/ branch for a person to approve. It never merges.",
         read_tools=("azure_devops_get_file", "azure_devops_list_commits"),
         write_tools=("azure_devops_open_pr",),

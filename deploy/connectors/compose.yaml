@@ -15,7 +15,7 @@ spec:
     fallback_model: ${PORTAL_LLM_FALLBACK_MODEL:-claude-opus-4-8}
     effort: ${PORTAL_LLM_EFFORT:-low}
     embedding_model: ${PORTAL_LLM_EMBEDDING_MODEL:-fake-embed}
-  # compose has no Secret volume: the key comes from PORTAL_SECRET_LLM_GATEWAY_API_KEY
+  # compose: a generated key in the dev-secrets volume, or PORTAL_LLM_API_KEY from .env
   secretRef:
     name: llm-gateway
     keys: { api_key: api-key }

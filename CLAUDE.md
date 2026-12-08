@@ -5,30 +5,25 @@ plan. Keep the phase status in README.md current.
 
 ## Running things
 
-- **uv is not on PATH**: use `py -3.11 -m uv ...` (it manages Python 3.12 for the project), or call
-  `api/.venv/Scripts/python.exe -m pytest` directly.
-- **API tests need Postgres**: `docker compose up -d db` (port 5433). Each run recreates a
-  `devops_portal_test` database and applies the Alembic migrations.
-- **Vitest must run from an uppercase `D:\` working directory.** From `d:\...` (the Bash
-  tool's default) Vitest loads itself twice and fails with "failed to find the current suite". Use
-  the PowerShell tool with `Set-Location <repo>\web` first.
+- **API tests need Postgres**: `docker compose up -d db` (port 5433, trust auth, local only). Each
+  run recreates a `devops_portal_test` database and applies the Alembic migrations.
 - Compose ports: web 3030, api 8030, db 5433, all on 127.0.0.1. The kind cluster
-  (`local-dev/`, `task up`) serves on 3040. Other local projects use
-  REDACTED. Don't touch their containers.
-- kind, helm and task must be on PATH.
-  `task` is a native Windows exe: run it from the PowerShell tool in `local-dev/`.
-- Python scripts that edit files must use `encoding="utf-8"`: the default here is cp1252.
-- **`docker compose build` / `up --build` fails from Git Bash** ("failed to execute bake").
-  Run it from the PowerShell tool. Plain `docker build` works anywhere.
+  (`local-dev/`, `task up`) serves on 3040.
+- **No secrets in the repo.** Local stacks generate random ones with `api/scripts/dev_secrets.py`:
+  compose's `secrets` service writes them into the `dev-secrets` volume (settings through
+  `PORTAL_SETTINGS_DIR`, connector secrets as files), `task secret` creates kind's Secrets once.
+  Tests make throwaway values at run time; never add a secret-shaped literal.
 - Compose runs **web**, **api** (with the background jobs loop in-process), **agent**
   (`python -m app.agent`, image target `agent`; the only container with the agent connectors'
   secrets), db, **mailpit** (:8025), **fake-jira** (:8031) and
   **fake-llm** (:8032, `api/scripts/fake_llm.py`; the `llm` connector in
-  `deploy/connectors/compose.yaml` points at it). Email
-  lands in Mailpit; `GET http://localhost:8025/api/v1/search?query=...` to check it in tests.
+  `deploy/connectors/compose.yaml` points at it). Email lands in Mailpit;
+  `GET http://localhost:8025/api/v1/search?query=...` to check it in tests.
 - **fake-k8s** (:8033, `api/scripts/fake_k8s.py`) is the compose stack's cluster for the diagnosis
   agent (namespace `shop`, crash-looping `checkout-api`). On kind the agent reads the real cluster
   (`task demo` runs the same broken app there).
+- Machine-specific notes (paths, shells, other projects' ports) go in `CLAUDE.local.md`, which is
+  not committed.
 
 ## Conventions
 

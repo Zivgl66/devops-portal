@@ -25,6 +25,12 @@ def test_short_dev_secret_refused():
         make_settings(dev_auth_secret="short")
 
 
+def test_an_unset_dev_secret_becomes_a_random_one():
+    a, b = make_settings(dev_auth_secret=""), make_settings(dev_auth_secret="")
+    assert len(a.dev_auth_secret.get_secret_value()) >= 32
+    assert a.dev_auth_secret.get_secret_value() != b.dev_auth_secret.get_secret_value()
+
+
 def test_entra_mode_needs_tenant_and_client():
     with pytest.raises(ValidationError, match="ENTRA_TENANT_ID"):
         make_settings(auth_mode="entra")
