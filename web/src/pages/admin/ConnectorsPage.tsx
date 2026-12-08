@@ -274,7 +274,7 @@ function ConnectorCard({
           {Object.entries(c.config).map(([key, value]) => (
             <div key={key} className="min-w-0">
               <dt className="text-xs text-slate-500">{key}</dt>
-              <dd className="truncate text-slate-800">{value === "" ? "—" : String(value)}</dd>
+              <dd className="truncate text-slate-800" title={String(value)}>{value === "" ? "—" : String(value)}</dd>
             </div>
           ))}
           {Object.entries(c.secrets).map(([key, isSet]) => (

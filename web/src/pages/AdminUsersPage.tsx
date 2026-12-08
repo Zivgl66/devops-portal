@@ -76,8 +76,8 @@ export function AdminUsersPage() {
       />
       {update.error && <ErrorBanner>{update.error.message}</ErrorBanner>}
 
-      <div className="grid gap-6 xl:grid-cols-3">
-        <div className="min-w-0 xl:col-span-2">
+      <div className="grid gap-6 min-[1400px]:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="min-w-0">
           <SearchInput value={q} onChange={setQ} placeholder="Search name / email / team…" label="Search people" />
           <ListSummary
             shown={users.data?.items.length ?? 0}

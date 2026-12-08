@@ -384,6 +384,17 @@ body {
   animation: pop-in 150ms ease-out both;
   transform-origin: top right;
 }
+/* menus that open upwards (the account menu at the foot of the sidebar) */
+.animate-menu-up {
+  animation: pop-in-up 150ms ease-out both;
+  transform-origin: bottom center;
+}
+@keyframes pop-in-up {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+}
 /* new chat messages */
 .animate-rise-in {
   animation: rise-in 200ms ease-out both;

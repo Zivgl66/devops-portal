@@ -372,7 +372,7 @@ function AiSection({ data, filters }: { data?: Ai; filters: DashboardFilters }) 
               <Card key={t.label} className="px-4 py-3">
                 <div className="text-xs font-medium text-slate-500">{t.label}</div>
                 <div className="mt-1 text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">{t.value}</div>
-                <div className="mt-0.5 truncate text-xs text-slate-500">{t.hint}</div>
+                <div className="mt-0.5 text-xs leading-snug text-slate-500">{t.hint}</div>
               </Card>
             ))}
           </div>
@@ -653,7 +653,7 @@ function Kpis({ volume, why, speed }: { volume?: Volume; why?: Why; speed?: Spee
           <div className="mt-1 text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
             {t.value}
           </div>
-          <div className="mt-0.5 truncate text-xs text-slate-500">{t.hint}</div>
+          <div className="mt-0.5 text-xs leading-snug text-slate-500">{t.hint}</div>
         </Card>
       ))}
     </div>

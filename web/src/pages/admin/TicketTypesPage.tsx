@@ -33,7 +33,7 @@ export function TicketTypesPage() {
       {types.isPending ? (
         <Spinner />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 lg:grid-cols-2">
           {list.visible.map((t) => (
             <Link
               key={t.id}
@@ -43,8 +43,8 @@ export function TicketTypesPage() {
               <div className="flex items-start gap-4">
                 <TypeIcon icon={t.icon} color={t.color} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="truncate text-sm font-semibold text-slate-900">{t.name}</h2>
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="min-w-0 text-sm font-semibold break-words text-slate-900">{t.name}</h2>
                     {t.is_active ? <Badge tone="emerald">Active</Badge> : <Badge>Hidden</Badge>}
                   </div>
                   <p className="mt-1 line-clamp-2 text-sm text-slate-600">{t.description}</p>

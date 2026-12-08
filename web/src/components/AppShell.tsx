@@ -7,16 +7,12 @@ import {
   FileCog,
   House,
   Inbox,
-  LogOut,
   Menu,
-  Moon,
   Plug,
   Server,
-  Settings,
   Shield,
   SquarePlus,
   Stethoscope,
-  Sun,
   Ticket,
   Timer,
   Users,
@@ -26,17 +22,16 @@ import {
 import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 
-import { useAuth } from "../auth/AuthContext";
 import { useMe } from "../auth/useMe";
 import { cn } from "../lib/cn";
 import { useNotificationStream } from "../lib/notifications";
 import { useTicketCounts } from "../lib/queries";
 import { atLeast } from "../lib/roles";
-import { useTheme } from "../lib/theme";
 import type { Role } from "../lib/types";
 import { ChatWidget } from "./ChatWidget";
 import { NotificationBell } from "./NotificationBell";
-import { Avatar, Badge, BrandMark, RoleBadge } from "./ui";
+import { UserMenu } from "./UserMenu";
+import { BrandMark } from "./ui";
 
 interface NavLeaf {
   to: string;
@@ -145,8 +140,6 @@ function NavRow({ item, count, onNavigate, indent }: { item: NavLeaf; count?: nu
 
 function Sidebar({ onNavigate, showBell = true }: { onNavigate?: () => void; showBell?: boolean }) {
   const me = useMe();
-  const { mode, signOut } = useAuth();
-  const { theme, setPref } = useTheme();
   const location = useLocation();
   const counts = useTicketCounts().data;
   const [collapsed, setCollapsed] = useState(readCollapsed);
@@ -215,47 +208,7 @@ function Sidebar({ onNavigate, showBell = true }: { onNavigate?: () => void; sho
         })}
       </nav>
 
-      <div className="border-t border-slate-200 p-3">
-        <div className="flex items-center gap-2 rounded-lg px-2 py-2">
-          <Avatar name={me.name} />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium text-slate-900" data-testid="current-user">
-              {me.name}
-            </div>
-            <div className="mt-0.5 flex items-center gap-1.5">
-              <RoleBadge role={me.role} />
-              {mode === "dev" && <Badge tone="amber">Dev</Badge>}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setPref(theme === "dark" ? "light" : "dark")}
-            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-            title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          >
-            {theme === "dark" ? <Sun className="size-4" aria-hidden /> : <Moon className="size-4" aria-hidden />}
-          </button>
-          <NavLink
-            to="/settings"
-            onClick={onNavigate}
-            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-            title="Settings"
-            aria-label="Settings"
-          >
-            <Settings className="size-4" aria-hidden />
-          </NavLink>
-          <button
-            type="button"
-            onClick={() => void signOut()}
-            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-            title="Sign out"
-            aria-label="Sign out"
-          >
-            <LogOut className="size-4" aria-hidden />
-          </button>
-        </div>
-      </div>
+      <UserMenu onNavigate={onNavigate} />
     </div>
   );
 }
@@ -306,7 +259,7 @@ export function AppShell() {
           <span className="flex-1 text-sm font-semibold">DevOps Portal</span>
           <NotificationBell align="right" />
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-10">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-28 sm:px-10">
           {/* keyed on the path: each section fades in; the sidebar and chat stay put */}
           <div key={location.pathname} className="animate-page-in">
             <Outlet />
