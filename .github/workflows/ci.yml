@@ -6,6 +6,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   api:
     runs-on: ubuntu-latest
@@ -26,7 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
+      - uses: azure/setup-helm@v4 # the chart tests in pytest render it
       - run: uv sync --locked
+      - run: helm lint ../deploy/helm/devops-portal
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest

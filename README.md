@@ -123,7 +123,7 @@ web/                 React SPA, served by nginx (which also proxies /api)
 deploy/helm/         Helm chart (web + api + agent + ingress; migrations run in an initContainer)
 local-dev/           kind cluster + Taskfile to run the chart locally
 docs/                setup guides
-.github/workflows/   CI: lint and unit tests (api + web)
+.github/workflows/   CI: lint + unit tests (ruff, helm lint, pytest, tsc, Vitest); e2e and images run locally (npm run e2e, task up)
 ```
 
 ## Configuration

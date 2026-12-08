@@ -1,6 +1,6 @@
 """The Helm chart keeps the three containers apart: only the agent pod gets the agent connectors'
 Secrets and the cluster read access; the api image has no agent-only parts and the agent image
-no web server. Needs `helm` on PATH (skipped otherwise, e.g. in CI)."""
+no web server. Needs `helm` on PATH (skipped otherwise; CI installs it)."""
 
 import shutil
 import subprocess
