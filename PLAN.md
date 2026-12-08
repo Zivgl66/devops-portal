@@ -1,7 +1,7 @@
 # devops-portal: Plan
 
 > Status (2026-12-07): **Phases 0–4 are built.** Open questions in §7 use their defaults until
-> answered. `local-dev/` runs the Helm chart on a kind cluster (`task up`), and CI does the same.
+> answered. `local-dev/` runs the Helm chart on a kind cluster (`task up`).
 > Name is a working title; renaming later only touches the repo, the chart and the UI title.
 
 An internal portal where teams sign in with Entra SSO and open tickets with the DevOps team: bugs,
