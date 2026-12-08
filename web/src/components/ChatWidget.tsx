@@ -18,26 +18,39 @@ const GREETING =
 export function ChatWidget() {
   const status = useAssistantStatus().data;
   const [open, setOpen] = useState(false);
+  // mounted on first open and kept, so it can animate closed and keeps the conversation
+  const [mounted, setMounted] = useState(false);
   if (!status?.chat) return null;
   return (
     <>
-      {open && <ChatPanel onClose={() => setOpen(false)} />}
-      {!open && (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="fixed right-5 bottom-5 z-30 flex items-center gap-2 rounded-full bg-brand-700 px-4 py-3 text-sm font-medium text-white shadow-lg hover:bg-brand-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
-          aria-label="Ask the DevOps assistant"
-        >
-          <MessageCircleQuestion className="size-5" aria-hidden />
-          <span className="hidden sm:inline">Ask the assistant</span>
-        </button>
-      )}
+      {mounted && <ChatPanel open={open} onClose={() => setOpen(false)} />}
+      <button
+        type="button"
+        onClick={() => {
+          setMounted(true);
+          setOpen((o) => !o);
+        }}
+        aria-expanded={open}
+        className={cn(
+          "fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-full bg-brand-700 px-4 py-3 text-sm font-medium text-white shadow-lg transition-[background-color,transform] duration-200 hover:bg-brand-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 active:scale-95",
+          open && "max-sm:hidden",
+        )}
+        aria-label={open ? "Hide the assistant" : "Ask the DevOps assistant"}
+      >
+        {/* the two icons cross-fade and rotate into each other */}
+        <span className="relative size-5" aria-hidden>
+          <MessageCircleQuestion
+            className={cn("absolute inset-0 size-5 transition-all duration-200", open ? "scale-50 rotate-90 opacity-0" : "opacity-100")}
+          />
+          <X className={cn("absolute inset-0 size-5 transition-all duration-200", open ? "opacity-100" : "scale-50 -rotate-90 opacity-0")} />
+        </span>
+        <span className="hidden sm:inline">{open ? "Close" : "Ask the assistant"}</span>
+      </button>
     </>
   );
 }
 
-function ChatPanel({ onClose }: { onClose: () => void }) {
+function ChatPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { getToken } = useAuth();
   const api = useApi();
   const navigate = useNavigate();
@@ -108,7 +121,9 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
   return (
     <section
       aria-label="DevOps assistant"
-      className="fixed right-0 bottom-0 z-40 flex h-[min(36rem,100dvh)] w-full flex-col bg-white shadow-2xl ring-1 ring-slate-200 sm:right-5 sm:bottom-5 sm:w-96 sm:rounded-2xl"
+      data-state={open ? "open" : "closed"}
+      inert={!open}
+      className="chat-panel fixed right-0 bottom-0 z-40 flex h-[min(36rem,100dvh)] w-full flex-col bg-white shadow-2xl ring-1 ring-slate-200 sm:right-5 sm:bottom-20 sm:h-[min(36rem,calc(100dvh-6rem))] sm:w-96 sm:rounded-2xl"
     >
       <header className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
         <span className="rounded-lg bg-brand-50 p-1.5 text-brand-700">
@@ -201,7 +216,7 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
 
 function Bubble({ role, children }: { role: "user" | "assistant"; children: React.ReactNode }) {
   return (
-    <div className={cn("flex", role === "user" && "justify-end")}>
+    <div className={cn("animate-rise-in flex", role === "user" && "justify-end")}>
       <div
         className={cn(
           "max-w-[85%] rounded-2xl px-3.5 py-2 text-sm whitespace-pre-wrap",

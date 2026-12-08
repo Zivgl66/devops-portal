@@ -10,6 +10,8 @@ export default defineConfig({
     baseURL: process.env.E2E_BASE_URL ?? "http://localhost:3030",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
+    // the UI animates (src/styles.css "Motion"); reduced motion makes that instant in tests
+    contextOptions: { reducedMotion: "reduce" },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

@@ -71,7 +71,7 @@ export function NotificationBell({ align = "left" }: { align?: "left" | "right" 
       {open && (
         <div
           className={cn(
-            "absolute top-full z-50 mt-2 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-white shadow-xl ring-1 ring-slate-200",
+            "animate-pop-in absolute top-full z-50 mt-2 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-white shadow-xl ring-1 ring-slate-200",
             align === "left" ? "left-0" : "right-0",
           )}
           role="dialog"

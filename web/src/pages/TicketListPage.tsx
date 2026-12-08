@@ -18,8 +18,8 @@ import {
   PriorityBadge,
   SearchInput,
   Select,
-  Spinner,
   StatusBadge,
+  TableSkeleton,
   Tabs,
   TypeChip,
 } from "../components/ui";
@@ -186,9 +186,7 @@ function TicketListPage({ mode }: { mode: Mode }) {
         onPageSize={(n) => update({ size: n === PAGE_SIZES[0] ? null : String(n), page: null })}
       />
       {list.isPending ? (
-        <Card className="p-6">
-          <Spinner />
-        </Card>
+        <TableSkeleton columns={mode === "queue" ? 6 : 5} />
       ) : list.data && list.data.items.length === 0 ? (
         <Card>
           <EmptyState icon={Inbox} title="No tickets here">
