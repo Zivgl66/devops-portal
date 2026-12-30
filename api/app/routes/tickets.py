@@ -545,18 +545,19 @@ async def transition(
     ref: str, body: TransitionIn, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDetail:
     ticket = await _load(session, _number(ref), user)
-    settings = _settings(request)
     try:
         await svc.change_status(
             session,
             ticket,
             user,
-            settings,
+            _settings(request),
             to=body.to,
             resolution_category_id=body.resolution_category_id,
             root_cause=body.root_cause,
             resolution_notes=body.resolution_notes,
-            duplicate_of=svc.parse_ticket_ref(body.duplicate_of or "", settings.ticket_prefix),
+            duplicate_of=svc.parse_ticket_ref(
+                body.duplicate_of or "", _settings(request).ticket_prefix
+            ),
             comment=body.comment,
         )
     except svc.TicketError as exc:
