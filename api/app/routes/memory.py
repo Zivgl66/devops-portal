@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from app.auth.deps import AdminDep, SessionDep
 from app.llm.client import EmbeddingError
 from app.models import KbEntry
+from app.schemas import Title
 
 router = APIRouter(prefix="/api/admin/memory", tags=["memory"])
 
@@ -39,7 +40,7 @@ class MemoryList(BaseModel):
 
 class MemoryIn(BaseModel):
     source: ManualSource = "manual"
-    title: str = Field(min_length=3, max_length=200)
+    title: Title
     content: str = Field(min_length=3, max_length=20_000)
     fix: str = Field("", max_length=8000)
     shareable: bool = False

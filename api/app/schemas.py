@@ -1,9 +1,9 @@
 """Small response models shared by several routers."""
 
 import uuid
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator, StringConstraints
 
 from app.models import ResolutionCategory, Service, Team, TicketType, User
 
@@ -18,6 +18,14 @@ Status = Literal[
     "duplicate",
 ]
 Priority = Literal["P1", "P2", "P3", "P4"]
+
+
+def _one_line(value: Any) -> Any:
+    return " ".join(value.split()) if isinstance(value, str) else value
+
+
+# One line, without stray spaces: titles end up in lists and email subjects.
+Title = Annotated[str, BeforeValidator(_one_line), StringConstraints(min_length=3, max_length=200)]
 
 
 class UserRef(BaseModel):

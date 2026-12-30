@@ -8,7 +8,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import Select, false, func, select
+from sqlalchemy import ColumnElement, Select, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentUser, CurrentUserDep, SessionDep
@@ -22,6 +22,7 @@ from app.schemas import (
     Status,
     TeamRef,
     TicketTypeRef,
+    Title,
     UserRef,
     model_dump_set,
 )
@@ -340,6 +341,16 @@ SORTS = {
 }
 
 
+def _matches(q: str, number: int | None) -> ColumnElement[bool]:
+    """The search box: a ticket's number, words in its text, or part of its title (so results
+    already show while someone is typing a word)."""
+    found = or_(
+        Ticket.search.op("@@")(func.websearch_to_tsquery("english", q)),
+        Ticket.title.icontains(q, autoescape=True),
+    )
+    return found if number is None else or_(found, Ticket.number == number)
+
+
 def _filtered(
     user: CurrentUser,
     scope: Scope,
@@ -348,7 +359,8 @@ def _filtered(
     priority: str | None,
     service_id: uuid.UUID | None,
     assignee_id: uuid.UUID | None,
-    q: str | None,
+    q: str,
+    number: int | None,
 ) -> Select[tuple[Ticket]]:
     query = select(Ticket).where(svc.visibility_clause(user))
     match scope:
@@ -382,12 +394,8 @@ def _filtered(
         query = query.where(Ticket.service_id == service_id)
     if assignee_id:
         query = query.where(Ticket.assignee_id == assignee_id)
-    if q and q.strip():
-        number = svc.parse_ticket_ref(q.strip())
-        if number is not None:
-            query = query.where(Ticket.number == number)
-        else:
-            query = query.where(Ticket.search.op("@@")(func.websearch_to_tsquery("english", q)))
+    if q:
+        query = query.where(_matches(q, number))
     return query
 
 
@@ -407,12 +415,15 @@ async def list_tickets(
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
 ) -> TicketPage:
-    query = _filtered(user, scope, status_, type_, priority, service_id, assignee_id, q)
-    total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
-    rows = await session.scalars(
-        query.order_by(*SORTS[sort]).offset((page - 1) * page_size).limit(page_size)
-    )
     prefix = _settings(request).ticket_prefix
+    q = (q or "").strip()
+    number = svc.parse_ticket_ref(q, prefix)
+    query = _filtered(user, scope, status_, type_, priority, service_id, assignee_id, q, number)
+    total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    order = SORTS[sort] if number is None else ((Ticket.number == number).desc(), *SORTS[sort])
+    rows = await session.scalars(
+        query.order_by(*order).offset((page - 1) * page_size).limit(page_size)
+    )
     return TicketPage(
         items=[summary(t, prefix) for t in rows.unique()],
         total=total,
@@ -454,7 +465,7 @@ async def ticket_counts(user: CurrentUserDep, session: SessionDep) -> TicketCoun
 
 class TicketCreate(BaseModel):
     type: str
-    title: str = Field(min_length=3, max_length=200)
+    title: Title
     description: str = Field("", max_length=20_000)
     priority: Priority = "P3"
     service_id: uuid.UUID | None = None
@@ -534,17 +545,18 @@ async def transition(
     ref: str, body: TransitionIn, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDetail:
     ticket = await _load(session, _number(ref), user)
+    settings = _settings(request)
     try:
         await svc.change_status(
             session,
             ticket,
             user,
-            _settings(request),
+            settings,
             to=body.to,
             resolution_category_id=body.resolution_category_id,
             root_cause=body.root_cause,
             resolution_notes=body.resolution_notes,
-            duplicate_of=svc.parse_ticket_ref(body.duplicate_of) if body.duplicate_of else None,
+            duplicate_of=svc.parse_ticket_ref(body.duplicate_of or "", settings.ticket_prefix),
             comment=body.comment,
         )
     except svc.TicketError as exc:
