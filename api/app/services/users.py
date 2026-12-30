@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.principal import Principal
-from app.models import Team, User
+from app.models import Team, TeamDepartment, User
 from app.services.graph import GraphClient, GraphError
 
 log = logging.getLogger(__name__)
@@ -18,14 +18,25 @@ SEEN_REFRESH = timedelta(minutes=5)
 DEPARTMENT_REFRESH = timedelta(hours=24)
 
 
-async def team_id_for(session: AsyncSession, name: str) -> uuid.UUID:
-    """Get or create a team by name (race-safe)."""
-    await session.execute(
-        pg_insert(Team)
-        .values(id=uuid.uuid4(), name=name)
-        .on_conflict_do_nothing(index_elements=[Team.name])
-    )
-    team_id = await session.scalar(select(Team.id).where(Team.name == name))
+async def team_id_for(session: AsyncSession, department: str) -> uuid.UUID:
+    """The team a directory department belongs to. The first time, that's the team with the same
+    name (created if there is none); after that it stays the same team, whatever admins rename it
+    to or merge it into. Race-safe."""
+    linked = select(TeamDepartment.team_id).where(TeamDepartment.department == department)
+    team_id = await session.scalar(linked)
+    if team_id is None:
+        await session.execute(
+            pg_insert(Team)
+            .values(id=uuid.uuid4(), name=department)
+            .on_conflict_do_nothing(index_elements=[Team.name])
+        )
+        same_name = select(Team.id).where(Team.name == department).scalar_subquery()
+        await session.execute(
+            pg_insert(TeamDepartment)
+            .values(department=department, team_id=same_name)
+            .on_conflict_do_nothing(index_elements=[TeamDepartment.department])
+        )
+        team_id = await session.scalar(linked)
     assert team_id is not None
     return team_id
 
@@ -90,8 +101,10 @@ async def sync_user(
         user.role, dirty = principal.role.value, True
     if from_graph:
         user.department_synced_at, dirty = now, True
-    if department and not user.team_locked and (user.team is None or user.team.name != department):
-        user.team_id, dirty = await team_id_for(session, department), True
+    if department and not user.team_locked:
+        team_id = await team_id_for(session, department)
+        if user.team_id != team_id:
+            user.team_id, dirty = team_id, True
 
     if dirty or now - user.last_seen_at > SEEN_REFRESH:
         user.last_seen_at = now

@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Users } from "lucide-react";
+import { Merge, Pencil, Plus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useApi } from "../auth/useMe";
@@ -28,6 +28,12 @@ import { timeAgo } from "../lib/tickets";
 import type { TeamRow, UserRow } from "../lib/types";
 
 const AUTO = "__auto__";
+
+/** Which departments feed a team, when its name alone doesn't say so. */
+function departmentNote({ name, departments }: TeamRow): string | null {
+  if (departments.length === 0 || (departments.length === 1 && departments[0] === name)) return null;
+  return `${departments.length === 1 ? "Department" : "Departments"}: ${departments.join(", ")}`;
+}
 
 interface UserPage {
   items: UserRow[];
@@ -59,6 +65,7 @@ export function AdminUsersPage() {
   });
   const teams = useQuery({ queryKey: ["admin", "teams"], queryFn: () => api<TeamRow[]>("/api/admin/teams") });
   const [teamDialog, setTeamDialog] = useState<TeamRow | "new" | null>(null);
+  const [merging, setMerging] = useState<TeamRow | null>(null);
 
   const update = useMutation({
     mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
@@ -160,11 +167,14 @@ export function AdminUsersPage() {
               </Button>
             }
           />
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-slate-100" aria-label="Teams">
             {teams.data?.map((t) => (
-              <li key={t.id} className="flex items-center justify-between px-5 py-2.5 text-sm">
-                <span className="text-slate-900">{t.name}</span>
-                <span className="flex items-center gap-2">
+              <li key={t.id} className="flex items-center justify-between gap-2 px-5 py-2.5 text-sm">
+                <span className="min-w-0 break-words">
+                  <span className="text-slate-900">{t.name}</span>
+                  {departmentNote(t) && <span className="block text-xs text-slate-500">{departmentNote(t)}</span>}
+                </span>
+                <span className="flex shrink-0 items-center gap-1">
                   <Badge>
                     {t.members} member{t.members === 1 ? "" : "s"}
                   </Badge>
@@ -176,19 +186,81 @@ export function AdminUsersPage() {
                   >
                     <Pencil className="size-3.5" aria-hidden />
                   </button>
+                  {teams.data.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setMerging(t)}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      aria-label={`Merge ${t.name} into another team`}
+                    >
+                      <Merge className="size-3.5" aria-hidden />
+                    </button>
+                  )}
                 </span>
               </li>
             ))}
             {teams.data?.length === 0 && <li className="px-5 py-3 text-sm text-slate-500">No teams yet.</li>}
           </ul>
           <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
-            People land in the team named after their Entra department. Pick a team by hand to override it.
+            People land in the team named after their Entra department. Renamed and merged teams keep their departments.
+            Pick a team by hand to override it.
           </p>
         </Card>
       </div>
 
       {teamDialog && <TeamDialog team={teamDialog === "new" ? null : teamDialog} onClose={() => setTeamDialog(null)} />}
+      {merging && <MergeDialog team={merging} teams={teams.data ?? []} onClose={() => setMerging(null)} />}
     </>
+  );
+}
+
+function MergeDialog({ team, teams, onClose }: { team: TeamRow; teams: TeamRow[]; onClose: () => void }) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const [into, setInto] = useState("");
+  const merge = useMutation({
+    mutationFn: () => api<TeamRow>(`/api/admin/teams/${team.id}/merge`, jsonBody({ into })),
+    onSuccess: () => {
+      void queryClient.invalidateQueries(); // tickets, services and the dashboard show teams too
+      onClose();
+    },
+  });
+
+  return (
+    <Dialog
+      open
+      title={`Merge ${team.name}`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" busy={merge.isPending} disabled={!into} onClick={() => merge.mutate()}>
+            Merge teams
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm text-slate-600">
+        Everyone in {team.name} moves to the team you pick, along with its tickets and services. People in both teams
+        will then see each other's tickets. {team.name} is deleted, and this can't be undone.
+      </p>
+      <Field label="Merge into" required error={merge.error?.message}>
+        {(a11y) => (
+          <Select {...a11y} value={into} onChange={(e) => setInto(e.target.value)}>
+            <option value="">Pick a team</option>
+            {teams
+              .filter((t) => t.id !== team.id)
+              .map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+          </Select>
+        )}
+      </Field>
+    </Dialog>
   );
 }
 

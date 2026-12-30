@@ -6,14 +6,23 @@ from typing import Annotated, Any, Literal, get_args, get_origin
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.infra import ServiceInfra, parse_infra
 from app.auth.deps import AdminDep, CurrentUser, SessionDep
 from app.forms import FieldDef, FormSchema, parse_fields
-from app.models import FormVersion, ResolutionCategory, Service, Team, Ticket, TicketType, User
+from app.models import (
+    FormVersion,
+    ResolutionCategory,
+    Service,
+    Team,
+    TeamDepartment,
+    Ticket,
+    TicketType,
+    User,
+)
 from app.schemas import TeamRef, UserRef, model_dump_set
 from app.services.tickets import current_form
 
@@ -138,21 +147,32 @@ class TeamOut(BaseModel):
     id: uuid.UUID
     name: str
     members: int
+    departments: list[str]  # in the directory; their people land in this team
 
 
 class TeamIn(BaseModel):
     name: Name
 
 
+async def _teams(session: AsyncSession, team_id: uuid.UUID | None = None) -> list[TeamOut]:
+    query = select(Team, func.count(User.id)).outerjoin(User, User.team_id == Team.id)
+    if team_id is not None:
+        query = query.where(Team.id == team_id)
+    rows = (await session.execute(query.group_by(Team.id).order_by(Team.name))).all()
+    departments: dict[uuid.UUID, list[str]] = {t.id: [] for t, _ in rows}
+    for link in await session.scalars(
+        select(TeamDepartment)
+        .where(TeamDepartment.team_id.in_(departments))
+        .order_by(TeamDepartment.department)
+    ):
+        departments[link.team_id].append(link.department)
+    return [TeamOut(id=t.id, name=t.name, members=n, departments=departments[t.id])
+            for t, n in rows]  # fmt: skip
+
+
 @router.get("/teams")
 async def list_teams(_: AdminDep, session: SessionDep) -> list[TeamOut]:
-    rows = await session.execute(
-        select(Team, func.count(User.id))
-        .outerjoin(User, User.team_id == Team.id)
-        .group_by(Team.id)
-        .order_by(Team.name)
-    )
-    return [TeamOut(id=t.id, name=t.name, members=n) for t, n in rows.all()]
+    return await _teams(session)
 
 
 @router.post("/teams", status_code=status.HTTP_201_CREATED)
@@ -160,7 +180,7 @@ async def create_team(body: TeamIn, _: AdminDep, session: SessionDep) -> TeamOut
     team = Team(name=body.name)
     session.add(team)
     await _commit(session, "a team with that name exists")
-    return TeamOut(id=team.id, name=team.name, members=0)
+    return (await _teams(session, team.id))[0]
 
 
 @router.patch("/teams/{team_id}")
@@ -170,8 +190,42 @@ async def rename_team(
     team: Team = await _get(session, Team, team_id, "team")
     team.name = body.name
     await _commit(session, "a team with that name exists")
-    members = await session.scalar(select(func.count(User.id)).where(User.team_id == team.id))
-    return TeamOut(id=team.id, name=team.name, members=members or 0)
+    return (await _teams(session, team.id))[0]
+
+
+class TeamMerge(BaseModel):
+    into: uuid.UUID
+
+
+@router.post("/teams/{team_id}/merge")
+async def merge_team(
+    team_id: uuid.UUID, body: TeamMerge, _: AdminDep, session: SessionDep
+) -> TeamOut:
+    """Move everything a team has (people, tickets, services, departments) to another team and
+    delete it."""
+    if body.into == team_id:
+        raise HTTPException(422, "pick another team to merge into")
+    # Locked, so nobody is added to the team while it's emptied; in a fixed order, so merging two
+    # teams into each other at the same time can't deadlock.
+    rows = await session.scalars(
+        select(Team).where(Team.id.in_((team_id, body.into))).order_by(Team.id).with_for_update()
+    )
+    teams = {t.id: t for t in rows}
+    if len(teams) < 2:
+        raise HTTPException(404, "team not found")
+    source, target = teams[team_id], teams[body.into]
+    for column in (
+        User.team_id,
+        Ticket.team_id,
+        Service.owner_team_id,
+        TeamDepartment.team_id,
+    ):
+        await session.execute(
+            update(column.class_).where(column == source.id).values({column: target.id})
+        )
+    await session.delete(source)
+    await session.commit()
+    return (await _teams(session, target.id))[0]
 
 
 # --- services ------------------------------------------------------------------------------

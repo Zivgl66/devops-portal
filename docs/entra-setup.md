@@ -105,6 +105,9 @@ read from Microsoft Graph at sign-in and refreshed once a day. To turn this on:
 Without it, admins set teams by hand under **Users & teams**. A team picked by hand always wins
 over the directory, until it's switched back to "From directory".
 
+Teams can be renamed and merged on the same page. A team keeps its departments when it's renamed
+and passes them on when it's merged, so people stay with their team after the next sign-in.
+
 ## Troubleshooting
 
 | Symptom | Cause |

@@ -16,6 +16,18 @@ class Team(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class TeamDepartment(Base):
+    """A department in the directory and the team its people belong to. Renaming a team leaves
+    this alone and merging teams moves it, so the next directory sync doesn't undo either."""
+
+    __tablename__ = "team_departments"
+
+    department: Mapped[str] = mapped_column(String(200), primary_key=True)
+    team_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("teams.id", ondelete="CASCADE"), index=True
+    )
+
+
 class User(Base):
     """A person who has signed in at least once. Identity comes from Entra (oid)."""
 
