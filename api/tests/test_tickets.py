@@ -321,6 +321,26 @@ async def test_priority_and_service_are_team_only(actors):
 # --- list, search, counts -----------------------------------------------------------------
 
 
+async def test_filter_by_service_and_assignee(actors):
+    service = await actors.call("admin", "POST", "/api/admin/services", json={"name": "Checkout"})
+    checkout, cole = service.json()["id"], str(actors.ids["contributor"])
+    a = await open_ticket(actors, body={**PROBLEM, "service_id": checkout})
+    b = await open_ticket(actors, body={**PROBLEM, "service_id": checkout})
+    c = await open_ticket(actors, body=PROBLEM)
+    for t in (a, c):
+        assigned = await actors.call("contributor", "POST", f"/api/tickets/{t['key']}/assign",
+                                     json={"assignee_id": cole})  # fmt: skip
+        assert assigned.status_code == 200, assigned.text
+
+    async def keys(query):
+        page = (await actors.call("contributor", "GET", f"/api/tickets?{query}")).json()
+        return {x["key"] for x in page["items"]}
+
+    assert await keys(f"service_id={checkout}") == {a["key"], b["key"]}
+    assert await keys(f"assignee_id={cole}") == {a["key"], c["key"]}
+    assert await keys(f"service_id={checkout}&assignee_id={cole}") == {a["key"]}
+
+
 async def test_list_filters_and_search(actors):
     a = await open_ticket(actors)  # P2 new-service
     b = await open_ticket(actors, body={**PROBLEM, "priority": "P1"})

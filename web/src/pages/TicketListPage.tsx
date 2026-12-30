@@ -1,4 +1,4 @@
-import { Inbox, SquarePlus } from "lucide-react";
+import { FilterX, Inbox, SquarePlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
@@ -24,11 +24,22 @@ import {
   TypeChip,
 } from "../components/ui";
 import { PAGE_SIZES } from "../lib/lists";
-import { useTicketCounts, useTicketList, useTicketTypes } from "../lib/queries";
+import { useFilterOptions, useTicketCounts, useTicketList, useTicketTypes } from "../lib/queries";
 import { PRIORITY_META, STATUS_META, timeAgo } from "../lib/tickets";
 import type { Priority, Status, TicketSummary } from "../lib/types";
 
 type Mode = "mine" | "queue";
+
+const FILTERS = ["status", "type", "service", "priority", "assignee", "q"];
+/** What's in the URL, and what the API calls it. */
+const API_PARAMS = {
+  type: "type",
+  service: "service_id",
+  priority: "priority",
+  assignee: "assignee_id",
+  q: "q",
+  page: "page",
+};
 
 interface TabDef {
   value: string;
@@ -50,6 +61,7 @@ function TicketListPage({ mode }: { mode: Mode }) {
   const me = useMe();
   const counts = useTicketCounts().data;
   const types = useTicketTypes().data ?? [];
+  const options = useFilterOptions(mode === "queue").data;
   const [params, setParams] = useSearchParams();
 
   const tabs: TabDef[] = useMemo(() => {
@@ -70,6 +82,8 @@ function TicketListPage({ mode }: { mode: Mode }) {
 
   const tab = tabs.find((t) => t.value === params.get("tab")) ?? tabs[0];
   const status = params.get("status") ?? tab.status ?? "";
+  const filtered = FILTERS.some((key) => params.get(key));
+  const showAssignee = mode === "queue" && tab.scope === "all"; // the other tabs already say who
   const [search, setSearch] = useState(params.get("q") ?? "");
 
   // debounce the search box into the URL
@@ -89,13 +103,18 @@ function TicketListPage({ mode }: { mode: Mode }) {
     setParams(next, { replace: true });
   }
 
+  function clearFilters() {
+    setSearch("");
+    update({ ...Object.fromEntries(FILTERS.map((key) => [key, null])), page: null });
+  }
+
   const apiParams = new URLSearchParams({ scope: tab.scope, sort: mode === "queue" ? "priority" : "updated" });
   if (status && status !== "any") apiParams.set("status", status);
   const pageSize = Number(params.get("size")) || PAGE_SIZES[0];
   apiParams.set("page_size", String(pageSize));
-  for (const key of ["type", "priority", "q", "page"]) {
+  for (const [key, apiKey] of Object.entries(API_PARAMS)) {
     const value = params.get(key);
-    if (value) apiParams.set(key, value);
+    if (value) apiParams.set(apiKey, value);
   }
   const list = useTicketList(apiParams);
   const page = list.data?.page ?? 1;
@@ -122,7 +141,7 @@ function TicketListPage({ mode }: { mode: Mode }) {
 
       <Tabs
         value={tab.value}
-        onChange={(value) => update({ tab: value, status: null, page: null })}
+        onChange={(value) => update({ tab: value, status: null, assignee: null, page: null })}
         tabs={tabs}
       />
 
@@ -162,6 +181,21 @@ function TicketListPage({ mode }: { mode: Mode }) {
             </option>
           ))}
         </Select>
+        {mode === "queue" && (
+          <Select
+            value={params.get("service") ?? ""}
+            onChange={(e) => update({ service: e.target.value, page: null })}
+            className="w-auto max-w-44"
+            aria-label="Service"
+          >
+            <option value="">All services</option>
+            {options?.services.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </Select>
+        )}
         <Select
           value={params.get("priority") ?? ""}
           onChange={(e) => update({ priority: e.target.value, page: null })}
@@ -175,6 +209,21 @@ function TicketListPage({ mode }: { mode: Mode }) {
             </option>
           ))}
         </Select>
+        {showAssignee && (
+          <Select
+            value={params.get("assignee") ?? ""}
+            onChange={(e) => update({ assignee: e.target.value, page: null })}
+            className="w-auto max-w-44"
+            aria-label="Assignee"
+          >
+            <option value="">Anyone</option>
+            {options?.assignees.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
+              </option>
+            ))}
+          </Select>
+        )}
       </div>
 
       {list.isError && <ErrorBanner>{list.error.message}</ErrorBanner>}
@@ -184,13 +233,19 @@ function TicketListPage({ mode }: { mode: Mode }) {
         noun="tickets"
         pageSize={pageSize}
         onPageSize={(n) => update({ size: n === PAGE_SIZES[0] ? null : String(n), page: null })}
-      />
+      >
+        {filtered && (
+          <Button variant="ghost" size="sm" onClick={clearFilters}>
+            <FilterX className="size-3.5" aria-hidden /> Clear filters
+          </Button>
+        )}
+      </ListSummary>
       {list.isPending ? (
         <TableSkeleton columns={mode === "queue" ? 6 : 5} />
       ) : list.data && list.data.items.length === 0 ? (
         <Card>
           <EmptyState icon={Inbox} title="No tickets here">
-            {params.get("q") || params.get("type") || params.get("priority")
+            {filtered
               ? "Nothing matches these filters."
               : mode === "queue"
                 ? "Nothing waiting. Nice."
@@ -198,7 +253,7 @@ function TicketListPage({ mode }: { mode: Mode }) {
           </EmptyState>
         </Card>
       ) : (
-        <TicketTable tickets={list.data?.items ?? []} mode={mode} />
+        <TicketTable tickets={list.data?.items ?? []} mode={mode} showAssignee={showAssignee} />
       )}
       {list.data && (
         <ListFooter
@@ -212,7 +267,22 @@ function TicketListPage({ mode }: { mode: Mode }) {
   );
 }
 
-export function TicketTable({ tickets, mode }: { tickets: TicketSummary[]; mode: Mode }) {
+/** The requester's team, the service and (if asked) who works on it. */
+function queueNote(t: TicketSummary, withAssignee: boolean): string {
+  const assignee = t.assignee ? `Assigned to ${t.assignee.name}` : "Unassigned";
+  return [t.team?.name, t.service?.name, withAssignee && assignee].filter(Boolean).join(" · ");
+}
+
+export function TicketTable({
+  tickets,
+  mode,
+  showAssignee = false,
+}: {
+  tickets: TicketSummary[];
+  mode: Mode;
+  /** Say who works on each ticket (in the queue, where that isn't a column). */
+  showAssignee?: boolean;
+}) {
   const navigate = useNavigate();
   const head = ["ID", "Description", "Priority", ...(mode === "queue" ? ["SLA"] : []),
     mode === "queue" ? "Requester" : "Assignee", "Updated"];  // prettier-ignore
@@ -238,7 +308,7 @@ export function TicketTable({ tickets, mode }: { tickets: TicketSummary[]; mode:
               </Link>
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <TypeChip type={t.type} />
-                {mode === "queue" && t.team && <span>{t.team.name}</span>}
+                {mode === "queue" && <span>{queueNote(t, showAssignee)}</span>}
               </div>
             </td>
             <td>

@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useApi } from "../auth/useMe";
+import type { DashboardOptions } from "./dashboard";
 import type {
   Ref,
   Service,
@@ -34,6 +35,17 @@ export function useResolutionCategories(enabled = true) {
   return useQuery({
     queryKey: ["resolution-categories"],
     queryFn: () => api<Ref[]>("/api/resolution-categories"),
+    staleTime: 5 * 60_000,
+    enabled,
+  });
+}
+
+/** What the DevOps team can filter tickets by, in the queue and on the dashboard. */
+export function useFilterOptions(enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["dashboard", "options"],
+    queryFn: () => api<DashboardOptions>("/api/dashboard/options"),
     staleTime: 5 * 60_000,
     enabled,
   });

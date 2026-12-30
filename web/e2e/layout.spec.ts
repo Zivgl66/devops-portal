@@ -9,7 +9,7 @@ import { signInAs } from "./helpers";
 const PAGES = [
   "/",
   "/tickets",
-  "/queue",
+  "/queue?tab=open", // the tab with the most filters
   "/dashboard",
   "/admin/ticket-types",
   "/admin/users",
