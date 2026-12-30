@@ -6,11 +6,11 @@ import base64
 import os
 import secrets
 import string
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.agent import runner
 from app.agent.infra import InfraError, ServiceInfra, validate_infra
@@ -324,7 +324,8 @@ async def test_stale_runs_are_failed(env, db):
     run = await start(actors, key)
     async with db() as s:
         await runner.claim_next(s)
-        await s.execute(update(AgentRun).values(started_at=datetime.now(UTC) - timedelta(hours=1)))
+        # the database's clock, like the code under test: this machine's may be hours off
+        await s.execute(update(AgentRun).values(started_at=func.now() - timedelta(hours=1)))
         await s.commit()
     async with db() as s:
         assert await runner.reap_stale(s, 900) == 1
