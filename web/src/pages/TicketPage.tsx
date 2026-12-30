@@ -171,9 +171,7 @@ function TicketView({
           <DetailsCard ticket={ticket} />
           {p.is_team && <DiagnosisCard ticketKey={ticket.key} />}
           {ticket.resolution && <ResolutionCard ticket={ticket} />}
-          {p.is_team && (ticket.status === "resolved" || ticket.status === "closed") && (
-            <KnowledgeCard ticketKey={ticket.key} />
-          )}
+          {p.is_team && ticket.resolved_at && <KnowledgeCard ticketKey={ticket.key} />}
           <AttachmentsCard ticket={ticket} action={action} />
           <Activity ticket={ticket} />
           <Composer ticket={ticket} action={action} />
@@ -348,6 +346,7 @@ function describeEvent(item: ActivityItem): ReactNode {
       return <>{b(who)} opened this ticket</>;
     case "status_changed":
       if (d.auto) return <>Moved to {b(status(d.to))} because the requester replied</>;
+      if (d.withdrawn) return <>{b(who)} closed it because it's no longer needed</>;
       if (d.to === "resolved")
         return <>{b(who)} resolved it{d.category ? <> as {b(d.category)}</> : null}</>;
       if (d.to === "duplicate") return <>{b(who)} marked it a duplicate of {b(d.duplicate_of)}</>;
@@ -529,6 +528,7 @@ function transitionButton(from: Status, to: Status, team: boolean): { label: str
     case "resolved":
       return { label: "Resolve…", primary: true };
     case "closed":
+      if (!DONE.includes(from)) return { label: "I no longer need this…" };
       return team ? { label: "Close" } : { label: "Confirm it's fixed", primary: true };
     case "rejected":
       return { label: "Reject…" };
@@ -541,6 +541,7 @@ function transitionButton(from: Status, to: Status, team: boolean): { label: str
 
 function needsDialog(from: Status, to: Status, team: boolean): boolean {
   if (["resolved", "rejected", "duplicate", "waiting_on_user"].includes(to)) return true;
+  if (to === "closed") return !DONE.includes(from);
   return !team && to === "in_progress" && DONE.includes(from);
 }
 
@@ -548,20 +549,17 @@ function StatusCard({ ticket, action }: { ticket: TicketDetail; action: Action }
   const [dialog, setDialog] = useState<Status | null>(null);
   const p = ticket.permissions;
   const buttons = p.transitions.map((to) => ({ to, ...transitionButton(ticket.status, to, p.is_team) }));
+  let note: string | undefined;
+  if (!p.is_team && !DONE.includes(ticket.status))
+    note = "The DevOps team will pick this up. You'll see every update here.";
+  else if (buttons.length === 0) note = p.is_team ? "No further steps." : "This ticket is done.";
 
   return (
     <Card>
       <CardHeader title="Status" actions={<StatusBadge status={ticket.status} />} />
-      <div className="p-4">
-        {buttons.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            {p.is_team
-              ? "No further steps."
-              : DONE.includes(ticket.status)
-                ? "This ticket is done."
-                : "The DevOps team will pick this up. You'll see every update here."}
-          </p>
-        ) : (
+      <div className="space-y-4 p-4">
+        {note && <p className="text-sm text-slate-500">{note}</p>}
+        {buttons.length > 0 && (
           <div className="flex flex-col gap-2">
             {buttons.map((btn) => (
               <Button
@@ -613,7 +611,16 @@ function TransitionDialog({
     duplicate: "Mark as duplicate",
     waiting_on_user: "Ask the requester",
     in_progress: "What's still wrong?",
+    closed: "Close this ticket?",
   };
+  const commentLabels: Partial<Record<Status, string>> = {
+    rejected: "Why is it rejected?",
+    waiting_on_user: "What do you need from them?",
+    in_progress: "Tell the team what's still wrong",
+    closed: "Anything the team should know?",
+  };
+  const commentHelp =
+    to === "closed" ? "Optional. For example, how it was solved." : "Posted as a comment the requester can see.";
 
   async function submit() {
     const payload: Record<string, unknown> = { to };
@@ -645,7 +652,7 @@ function TransitionDialog({
             busy={action.busy === `move-${to}`}
             onClick={() => void submit()}
           >
-            {transitionButton(ticket.status, to, team).label.replace("…", "")}
+            {to === "closed" ? "Close ticket" : transitionButton(ticket.status, to, team).label.replace("…", "")}
           </Button>
         </>
       }
@@ -689,18 +696,17 @@ function TransitionDialog({
           )}
         </Field>
       )}
-      {to !== "resolved" && to !== "duplicate" && (
+      {to === "closed" && (
+        <p className="text-sm text-slate-600">
+          The DevOps team stops working on it, and only they can open it again.
+        </p>
+      )}
+      {commentLabels[to] && (
         <Field
-          label={
-            to === "rejected"
-              ? "Why is it rejected?"
-              : to === "waiting_on_user"
-                ? "What do you need from them?"
-                : "Tell the team what's still wrong"
-          }
+          label={commentLabels[to]}
           required={to === "rejected" || (!team && to === "in_progress")}
           error={errors.comment}
-          help={team ? "Posted as a comment the requester can see." : undefined}
+          help={team || to === "closed" ? commentHelp : undefined}
         >
           {(a11y) => <Textarea {...a11y} rows={4} value={comment} onChange={(e) => setComment(e.target.value)} />}
         </Field>

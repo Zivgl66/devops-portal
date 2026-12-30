@@ -419,7 +419,7 @@ async def save_kb(
     """Edit the summary and approve it (it then reaches the assistant) or keep it as a draft."""
     a = await _assistant(request, session)
     ticket, entry = await _kb(session, _number(key), user)
-    if ticket.status not in ("resolved", "closed"):
+    if ticket.resolved_at is None:
         raise HTTPException(409, "only resolved tickets go into the knowledge base")
     if entry is None:
         entry = KbEntry(ticket_id=ticket.id, status="draft")
@@ -450,7 +450,7 @@ async def redraft_kb(
 ) -> KbOut:
     """Ask the worker for a fresh draft (also for tickets resolved before the assistant)."""
     ticket, entry = await _kb(session, _number(key), user)
-    if ticket.status not in ("resolved", "closed"):
+    if ticket.resolved_at is None:
         raise HTTPException(409, "only resolved tickets go into the knowledge base")
     if entry is None:
         entry = KbEntry(ticket_id=ticket.id, status="pending")

@@ -126,7 +126,7 @@ export function DashboardPage() {
         <ChartCard
           className="lg:col-span-2"
           title="Opened vs done"
-          hint="Done = resolved, rejected or marked duplicate. Weeks cut by the range edges are partial."
+          hint="Done = resolved, rejected, marked duplicate or withdrawn by the requester. Weeks cut by the range edges are partial."
           exportName="volume"
           filters={filters}
           testId="chart-volume"
@@ -617,7 +617,7 @@ function Kpis({ volume, why, speed }: { volume?: Volume; why?: Why; speed?: Spee
   const sla = speed?.sla[0];
   const tiles: { label: string; value: string; hint: string }[] = [
     { label: "Opened", value: volume ? String(volume.opened) : "…", hint: "in the range" },
-    { label: "Done", value: volume ? String(volume.done) : "…", hint: "resolved, rejected, duplicate" },
+    { label: "Done", value: volume ? String(volume.done) : "…", hint: "resolved or closed otherwise" },
     { label: "Open now", value: volume ? String(volume.open_now) : "…", hint: "current backlog" },
     {
       label: "Median first response",
