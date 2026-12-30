@@ -128,7 +128,7 @@ embedding + `shareable`), `chat_sessions` / `chat_messages`, `ai_suggestions` (d
 - Delivery: an in-app bell (live over SSE) plus email through **SES** (Jinja templates, link to
   the ticket). Users can mute email per event type. Locally, Mailpit catches all email.
 - **SLA**: each priority has a first-response and a resolution target. The clock **pauses in
-  `Waiting on User`**. A business-hours calendar is supported but starts as 24/7 → *open questions
+  `Waiting on User`**, and a reopened ticket goes on where its clock stopped. A business-hours calendar is supported but starts as 24/7 → *open questions
   2–3*. A worker checks timers every minute.
 
 ### Jira (optional per ticket)

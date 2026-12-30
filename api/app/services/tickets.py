@@ -288,6 +288,16 @@ async def queue_kb_draft(session: AsyncSession, ticket: Ticket) -> None:
 # --- workflow ----------------------------------------------------------------------------
 
 
+async def _done_since(session: AsyncSession, ticket: Ticket) -> datetime | None:
+    """When a finished ticket's clock stopped: when it was resolved, rejected or marked duplicate
+    (the ticket itself only stores the first)."""
+    return ticket.resolved_at or await session.scalar(
+        select(func.max(TicketEvent.created_at)).where(
+            TicketEvent.ticket_id == ticket.id, TicketEvent.type == "status_changed"
+        )
+    )
+
+
 async def change_status(
     session: AsyncSession,
     ticket: Ticket,
@@ -357,6 +367,7 @@ async def change_status(
             raise TicketError(
                 422, "tell the team what's still wrong", {"fields": {"comment": "required"}}
             )
+        sla.reopen(ticket, await _done_since(session, ticket) or now, now)
         ticket.resolved_at = ticket.closed_at = None
         ticket.resolution_category_id = ticket.duplicate_of_id = None
         ticket.root_cause = ticket.resolution_notes = None

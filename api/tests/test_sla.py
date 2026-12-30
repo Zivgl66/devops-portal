@@ -1,12 +1,13 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import select, update
 
-from app.models import Ticket
+from app.models import Ticket, TicketEvent
 from app.worker import check_sla
 from tests.conftest import make_settings
 from tests.test_notifications import inbox
-from tests.test_tickets import PROBLEM, move, open_ticket
+from tests.test_tickets import PROBLEM, category_id, move, open_ticket
 
 
 def ts(value: str) -> datetime:
@@ -18,6 +19,23 @@ async def load(db, key: str) -> Ticket:
         ticket = await session.scalar(select(Ticket).where(Ticket.number == int(key.split("-")[1])))
         assert ticket is not None
         return ticket
+
+
+async def let_pass(db, ticket: dict, **time) -> None:
+    """Move everything that happened to a ticket into the past, as if that much time went by."""
+    by = timedelta(**time)
+    async with db() as session:
+        row = await session.get(Ticket, ticket["id"])
+        for name in ("created_at", "updated_at", "first_response_at", "resolved_at", "closed_at",
+                     "sla_paused_at", "response_due_at", "resolution_due_at"):  # fmt: skip
+            if (value := getattr(row, name)) is not None:
+                setattr(row, name, value - by)
+        await session.execute(
+            update(TicketEvent)
+            .where(TicketEvent.ticket_id == row.id)
+            .values(created_at=TicketEvent.created_at - by)
+        )
+        await session.commit()
 
 
 async def test_due_dates_follow_priority(actors):
@@ -60,6 +78,49 @@ async def test_waiting_on_requester_pauses_the_clock(actors, db):
     assert t["sla_detail"]["paused"] is False
     shift = ts(t["sla_detail"]["resolution"]["due_at"]) - before
     assert timedelta(minutes=30) <= shift < timedelta(minutes=31)
+
+
+@pytest.mark.parametrize("done", ["resolved", "closed", "rejected"])
+async def test_a_reopened_ticket_goes_on_where_its_clock_stopped(actors, db, done):
+    """The days a ticket was done used to count: it was in breach the moment it was reopened."""
+    t = await open_ticket(actors, body={**PROBLEM, "priority": "P1"})  # 4h to resolve
+    key = t["key"]
+    await let_pass(db, t, hours=1)
+    if done == "rejected":
+        await move(actors, "contributor", key, "rejected", comment="Works as designed")
+    else:
+        fixed = {"resolution_category_id": await category_id(actors, "Fixed"), "root_cause": "x"}
+        await move(actors, "contributor", key, "resolved", **fixed)
+    if done == "closed":
+        await let_pass(db, t, days=1)
+        await move(actors, "user", key, "closed")
+    await let_pass(db, t, days=5)
+
+    to = "triaged" if done == "rejected" else "in_progress"
+    t = (await move(actors, "contributor", key, to, comment="Still broken")).json()
+    resolution = t["sla_detail"]["resolution"]
+    assert resolution["state"] == "ok"
+    left = ts(resolution["due_at"]) - datetime.now(UTC)
+    assert timedelta(hours=2, minutes=59) < left <= timedelta(hours=3)
+    async with db() as session:
+        assert await check_sla(session, make_settings(), datetime.now(UTC)) == 0
+        assert await check_sla(session, make_settings(), datetime.now(UTC) + left) == 1
+
+
+async def test_a_late_first_response_stays_late(actors, db):
+    """A pause or a lower priority afterwards moved its deadline and turned it into "met"."""
+    t = await open_ticket(actors, body={**PROBLEM, "priority": "P1"})  # 15 min to respond
+    key = t["key"]
+    await let_pass(db, t, hours=1)
+    t = (await move(actors, "contributor", key, "waiting_on_user", comment="Which one?")).json()
+    assert t["sla_detail"]["response"]["state"] == "missed"
+    await let_pass(db, t, hours=2)
+    t = (await actors.call("user", "POST", f"/api/tickets/{key}/comments",
+                           json={"body": "This one"})).json()  # fmt: skip
+    assert t["sla_detail"]["response"]["state"] == "missed"
+    t = (await actors.call("contributor", "PATCH", f"/api/tickets/{key}",
+                           json={"priority": "P4"})).json()  # fmt: skip
+    assert t["sla_detail"]["response"]["state"] == "missed"
 
 
 async def test_first_response_meets_the_response_clock(actors):
