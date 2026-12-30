@@ -16,7 +16,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useApi } from "../auth/useMe";
 import {
@@ -35,25 +35,8 @@ import {
   type AgentStep,
 } from "../lib/agent";
 import { ApiError } from "../lib/api";
+import { RichText } from "./RichText";
 import { Badge, Button, Card, CardHeader, ErrorBanner, Spinner, Textarea } from "./ui";
-
-/** Inline `code` spans in otherwise plain text. */
-function Inline({ text }: { text: string }) {
-  const parts = text.split(/(`[^`]+`)/g);
-  return (
-    <>
-      {parts.map((part, i) =>
-        part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-          <code key={i} className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[0.8em] text-slate-800">
-            {part.slice(1, -1)}
-          </code>
-        ) : (
-          <Fragment key={i}>{part}</Fragment>
-        ),
-      )}
-    </>
-  );
-}
 
 function Result({ markdown }: { markdown: string }) {
   return (
@@ -61,9 +44,7 @@ function Result({ markdown }: { markdown: string }) {
       {parseSections(markdown).map((s) => (
         <div key={s.title || "intro"}>
           {s.title && <h4 className="mb-1 text-xs font-semibold tracking-wide text-slate-500 uppercase">{s.title}</h4>}
-          <p className="text-sm whitespace-pre-wrap text-slate-800">
-            <Inline text={s.body} />
-          </p>
+          <RichText text={s.body} />
         </div>
       ))}
     </div>

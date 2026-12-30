@@ -22,6 +22,7 @@ import { SlaCard } from "../components/Sla";
 import { useApi, useMe } from "../auth/useMe";
 import { DiagnosisCard } from "../components/DiagnosisCard";
 import { KnowledgeCard } from "../components/KnowledgeCard";
+import { RichText } from "../components/RichText";
 import {
   Avatar,
   Badge,
@@ -201,7 +202,7 @@ function DetailsCard({ ticket }: { ticket: TicketDetail }) {
     <Card>
       <div className="p-5 sm:p-6">
         {ticket.description ? (
-          <p className="text-sm leading-relaxed whitespace-pre-wrap text-slate-800">{ticket.description}</p>
+          <RichText text={ticket.description} className="leading-relaxed" />
         ) : (
           <p className="text-sm text-slate-400 italic">No description.</p>
         )}
@@ -214,7 +215,7 @@ function DetailsCard({ ticket }: { ticket: TicketDetail }) {
             return (
               <div key={f.key} className={wide ? "sm:col-span-2" : undefined}>
                 <dt className="text-xs font-medium tracking-wide text-slate-500 uppercase">{f.label}</dt>
-                <dd className="mt-1 text-sm whitespace-pre-wrap text-slate-900">
+                <dd className="mt-1 text-sm text-slate-900">
                   {f.type === "url" ? (
                     <a
                       href={String(value)}
@@ -225,7 +226,7 @@ function DetailsCard({ ticket }: { ticket: TicketDetail }) {
                       {String(value)}
                     </a>
                   ) : (
-                    displayValue(f, value)
+                    <RichText text={displayValue(f, value)} className="text-slate-900" />
                   )}
                 </dd>
               </div>
@@ -251,13 +252,13 @@ function ResolutionCard({ ticket }: { ticket: TicketDetail }) {
         actions={r.category && <Badge tone="emerald">{r.category.name}</Badge>}
       />
       <div className="space-y-3 p-5 text-sm">
-        {r.notes && <p className="whitespace-pre-wrap text-slate-800">{r.notes}</p>}
+        {r.notes && <RichText text={r.notes} />}
         {r.root_cause && (
           <div className="rounded-lg bg-amber-50/70 p-3 ring-1 ring-amber-200 ring-inset">
             <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-amber-800">
               <Lock className="size-3" aria-hidden /> Root cause · internal
             </div>
-            <p className="whitespace-pre-wrap text-slate-800">{r.root_cause}</p>
+            <RichText text={r.root_cause} />
           </div>
         )}
         {!r.notes && !r.root_cause && <p className="text-slate-500">No notes.</p>}
@@ -436,7 +437,7 @@ function Activity({ ticket }: { ticket: TicketDetail }) {
                     {timeAgo(item.created_at)}
                   </time>
                 </div>
-                <p className="text-sm whitespace-pre-wrap text-slate-800">{item.body}</p>
+                <RichText text={item.body ?? ""} />
               </div>
             </li>
           ) : (
@@ -491,6 +492,9 @@ function Composer({ ticket, action }: { ticket: TicketDetail; action: Action }) 
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void send();
         }}
       />
+      <p className="mt-1.5 text-xs text-slate-500">
+        Put `code` in backticks, or logs between two lines with ```. **Bold** works too.
+      </p>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         {p.is_team ? (
           <label className="flex items-center gap-2 text-sm text-slate-700">

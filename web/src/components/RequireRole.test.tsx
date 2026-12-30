@@ -13,7 +13,7 @@ function meWith(role: Role): Me {
     role,
     team: null,
     permissions: { work_tickets: false, view_dashboard: false, administer: false },
-    features: { jira: false, email: "log" },
+    features: { jira: false, email: "log", ticket_prefix: "OPS" },
   };
 }
 

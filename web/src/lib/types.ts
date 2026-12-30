@@ -29,7 +29,7 @@ export interface Me {
     view_dashboard: boolean;
     administer: boolean;
   };
-  features: { jira: boolean; email: "log" | "smtp" | "ses" };
+  features: { jira: boolean; email: "log" | "smtp" | "ses"; ticket_prefix: string };
 }
 
 export interface Ref {

@@ -8,6 +8,7 @@ import { jsonBody } from "../lib/api";
 import { applyEvent, streamChat, type ChatMessage, type TicketDraft } from "../lib/assistant";
 import { cn } from "../lib/cn";
 import { useAssistantStatus } from "./KnownFixes";
+import { RichText } from "./RichText";
 import { Button } from "./ui";
 
 const GREETING =
@@ -148,7 +149,7 @@ function ChatPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
         {messages.map((m, i) => (
           <div key={i}>
             <Bubble role={m.role}>
-              {m.content || (busy === "answer" && i === messages.length - 1 ? (
+              {(m.role === "assistant" && m.content ? <RichText text={m.content} /> : m.content) || (busy === "answer" && i === messages.length - 1 ? (
                 <LoaderCircle className="size-4 animate-spin text-slate-400" aria-label="Thinking" />
               ) : null)}
             </Bubble>

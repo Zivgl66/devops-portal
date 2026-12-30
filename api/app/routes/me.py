@@ -18,6 +18,7 @@ class Permissions(BaseModel):
 class Features(BaseModel):
     jira: bool
     email: str  # log | smtp | ses
+    ticket_prefix: str  # the UI turns "OPS-1042" in text into a link
 
 
 class Me(BaseModel):
@@ -44,5 +45,9 @@ async def me(user: CurrentUserDep, request: Request) -> Me:
             view_dashboard=user.role.at_least(Role.CONTRIBUTOR),
             administer=user.role.at_least(Role.ADMIN),
         ),
-        features=Features(jira=settings.jira_enabled, email=settings.email_backend),
+        features=Features(
+            jira=settings.jira_enabled,
+            email=settings.email_backend,
+            ticket_prefix=settings.ticket_prefix,
+        ),
     )

@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { useApi } from "../auth/useMe";
 import { jsonBody } from "../lib/api";
 import { worthLookingUp, type KnownFix, type SuggestResult } from "../lib/assistant";
+import { RichText } from "./RichText";
 import { Button, Card } from "./ui";
 
 export function useAssistantStatus() {
@@ -119,10 +120,10 @@ export function KnownFixesPanel({
                 <p className="mt-1 text-sm text-slate-600">{fix.problem}</p>
               )}
               {fix.fix && (
-                <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-800">
-                  <span className="font-medium">What fixed it: </span>
-                  {fix.fix}
-                </p>
+                <div className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-800">
+                  <p className="font-medium">What fixed it</p>
+                  <RichText text={fix.fix} className="mt-1" />
+                </div>
               )}
               <Button
                 size="sm"
