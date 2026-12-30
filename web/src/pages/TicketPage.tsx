@@ -337,7 +337,7 @@ function AttachmentsCard({ ticket, action }: { ticket: TicketDetail; action: Act
   );
 }
 
-function describeEvent(item: ActivityItem): ReactNode {
+export function describeEvent(item: ActivityItem): ReactNode {
   const d = item.data ?? {};
   const who = item.actor?.name ?? "The portal";
   const status = (s: unknown) => STATUS_META[s as Status]?.label ?? String(s);
@@ -347,6 +347,7 @@ function describeEvent(item: ActivityItem): ReactNode {
     case "created":
       return <>{b(who)} opened this ticket</>;
     case "status_changed":
+      if (d.auto === "no reply") return <>{b(who)} closed it because nobody reopened it</>;
       if (d.auto) return <>Moved to {b(status(d.to))} because the requester replied</>;
       if (d.to === "resolved")
         return <>{b(who)} resolved it{d.category ? <> as {b(d.category)}</> : null}</>;
@@ -479,6 +480,13 @@ function Composer({ ticket, action }: { ticket: TicketDetail; action: Action }) 
       {waitingOnMe && (
         <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 ring-1 ring-amber-200 ring-inset">
           The DevOps team is waiting for your answer. Replying sends the ticket back to them.
+        </p>
+      )}
+      {!p.is_team && DONE.includes(ticket.status) && (
+        <p className="mb-3 text-sm text-slate-500">
+          {p.transitions.includes("in_progress")
+            ? "A comment doesn't reopen the ticket. If it isn't fixed, choose “It's still broken” instead."
+            : "The DevOps team is told about your comment and can reopen the ticket."}
         </p>
       )}
       <Textarea

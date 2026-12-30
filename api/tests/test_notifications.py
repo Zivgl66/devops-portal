@@ -1,7 +1,9 @@
+from uuid import UUID
+
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
-from app.models import EmailOutbox
+from app.models import EmailOutbox, Ticket, User
 from tests.conftest import Actors
 from tests.test_tickets import PROBLEM, move, open_ticket
 
@@ -88,6 +90,41 @@ async def test_conversation_notifications(actors):
     assert cole[0]["title"] == f"Uma User replied on {key}"
     assert cole[1]["kind"] != "comment"
     assert (await inbox(actors, "user2"))["items"][0]["kind"] == "comment"
+
+
+async def test_a_reply_on_a_finished_ticket_reaches_the_team(actors, db):
+    """It's not in the queue any more, and nobody was assigned."""
+    t = await open_ticket(actors, body=PROBLEM)
+    key, comments = t["key"], f"/api/tickets/{t['key']}/comments"
+    await move(actors, "contributor", key, "rejected", comment="We don't support staging")
+    queue = (await actors.call("contributor", "GET", "/api/tickets?status=open")).json()
+    assert key not in [row["key"] for row in queue["items"]]
+    before = (await inbox(actors, "admin"))["unread"]
+
+    # whoever rejected it hears about it, not the whole team
+    await actors.call("user", "POST", comments, json={"body": "But it blocks our release"})
+    cole = (await inbox(actors, "contributor"))["items"][0]
+    assert cole["title"] == f"Uma User replied on {key}, which is rejected"
+    assert cole["body"] == "But it blocks our release"
+    assert (await inbox(actors, "admin"))["unread"] == before
+
+    # an assignee hears about it first, and once
+    await actors.call("admin", "POST", f"/api/tickets/{key}/assign",
+                      json={"assignee_id": actors.ids["admin"]})  # fmt: skip
+    await actors.call("user", "POST", comments, json={"body": "Any news?"})
+    ada = (await inbox(actors, "admin"))["items"]
+    assert [n["body"] for n in ada].count("Any news?") == 1
+    assert (await inbox(actors, "contributor"))["items"][0]["body"] != "Any news?"
+
+    # nobody who worked on it is left: everyone on the team hears about it
+    async with db() as session:
+        ticket = await session.get(Ticket, UUID(t["id"]))
+        ticket.assignee_id = None
+        cole = await session.get(User, UUID(actors.ids["contributor"]))
+        cole.role = "user"
+        await session.commit()
+    await actors.call("user", "POST", comments, json={"body": "Hello?"})
+    assert (await inbox(actors, "admin"))["items"][0]["body"] == "Hello?"
 
 
 async def test_resolve_asks_the_requester_to_confirm(actors):
