@@ -65,8 +65,9 @@ async def deliver_emails(
     ).all()
     sent = 0
     for email in rows:
+        subject = " ".join(email.subject.split())  # a line break isn't allowed in a header
         try:
-            await mailer.send(email.to_address, email.subject, email.text_body, email.html_body)
+            await mailer.send(email.to_address, subject, email.text_body, email.html_body)
         except Exception as exc:  # any failure: back off and retry later
             email.attempts += 1
             email.last_error = f"{type(exc).__name__}: {exc}"[:2000]

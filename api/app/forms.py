@@ -4,6 +4,7 @@ A form is an ordered list of FieldDef. Every ticket also has fixed fields (title
 priority, service) that are not part of the form.
 """
 
+import math
 import re
 from datetime import date
 from typing import Any, Literal
@@ -139,6 +140,8 @@ def _coerce(field: FieldDef, value: Any) -> Any:
                 number = float(value)
             except ValueError:
                 raise ValueError("must be a number") from None
+            if not math.isfinite(number):  # "nan" and "inf" parse, but can't be stored as JSON
+                raise ValueError("must be a number")
             return int(number) if number.is_integer() else number
         case "date":
             try:

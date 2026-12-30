@@ -80,6 +80,12 @@ def test_required_and_unknown_fields():
     assert errors_of(fields, {"surprise": 1}) == {"surprise": "unknown field", "env": "required"}
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-Infinity", "1e400", "twelve", True])
+def test_numbers_must_be_real_numbers(value):
+    fields = form({"key": "n", "label": "N", "type": "number"})
+    assert errors_of(fields, {"n": value}) == {"n": "must be a number"}
+
+
 def test_values_are_coerced():
     fields = form(
         {"key": "n", "label": "N", "type": "number"},

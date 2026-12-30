@@ -22,7 +22,7 @@ from app.models import (
     KbEntry,
     TicketType,
 )
-from app.schemas import UserRef
+from app.schemas import Title, UserRef
 from app.services import tickets as ticket_svc
 from app.services.assistant import CHAT_SYSTEM, Assistant, AssistantError, Hit
 
@@ -404,7 +404,7 @@ async def get_kb(key: str, request: Request, user: ContributorDep, session: Sess
 
 
 class KbIn(BaseModel):
-    title: str = Field(min_length=3, max_length=200)
+    title: Title
     problem: str = Field(min_length=3, max_length=8000)
     cause: str = Field("", max_length=8000)
     fix: str = Field(min_length=3, max_length=8000)

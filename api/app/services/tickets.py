@@ -1,5 +1,6 @@
 """Ticket rules: visibility, the workflow, assignment, comments and the timeline."""
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -79,10 +80,21 @@ def ticket_key(prefix: str, number: int) -> str:
     return f"{prefix}-{number}"
 
 
-def parse_ticket_ref(ref: str) -> int | None:
-    """'1042', 'OPS-1042' or 'ops-1042' -> 1042."""
-    tail = ref.rsplit("-", 1)[-1]
-    return int(tail) if tail.isdigit() else None
+# at most 9 digits, so the number always fits the integer column
+_TICKET_REF = re.compile(r"(?:(?P<prefix>.+)-|#)?(?P<number>[0-9]{1,9})")
+
+
+def parse_ticket_ref(ref: str, prefix: str | None = None) -> int | None:
+    """'1042', '#1042', 'OPS-1042' or 'ops-1042' -> 1042.
+
+    Pass `prefix` for text people type: then "node-12" or a Jira key isn't taken for a ticket.
+    """
+    match = _TICKET_REF.fullmatch(ref.strip())
+    if match is None:
+        return None
+    if prefix and match["prefix"] and match["prefix"].lower() != prefix.lower():
+        return None
+    return int(match["number"])
 
 
 # --- visibility --------------------------------------------------------------------------

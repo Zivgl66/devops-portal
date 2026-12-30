@@ -3,8 +3,10 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 
 from app.auth.entra import EntraVerifier
 from app.config import Settings, get_settings
@@ -32,6 +34,14 @@ from app.storage import make_storage
 from app.worker import jobs_loop
 
 log = logging.getLogger("devops_portal")
+
+
+async def _unusable_value(request: Request, exc: DataError) -> JSONResponse:
+    """Postgres refused a value from the request (a NUL character in a text, a number that is out
+    of range). That's a mistake in the request, not a server error."""
+    reason = str(exc.orig).splitlines()[0]
+    log.warning("%s %s: refused by the database: %s", request.method, request.url.path, reason)
+    return JSONResponse({"detail": "the request contains a value that can't be used"}, 422)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -95,6 +105,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.graph = GraphClient(
                 settings.entra_tenant_id, settings.entra_client_id, secret
             )
+
+    app.add_exception_handler(DataError, _unusable_value)  # type: ignore[arg-type]
 
     if settings.cors_origins:
         app.add_middleware(

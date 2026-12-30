@@ -1,5 +1,6 @@
 import pytest
 
+from app.services.tickets import parse_ticket_ref
 from tests.conftest import Actors
 
 NEW_SERVICE = {
@@ -348,6 +349,79 @@ async def test_list_filters_and_search(actors):
     assert counts["mine_open"] == 2 and counts["unassigned_open"] == 0
     team_counts = (await actors.call("contributor", "GET", "/api/tickets/counts")).json()
     assert team_counts["unassigned_open"] == 2
+
+
+async def test_search_finds_text_that_looks_like_a_ticket_number(actors):
+    node = await open_ticket(actors, body={**PROBLEM, "title": "Disk full on node-12"})
+    gateway = await open_ticket(actors, body={**PROBLEM, "title": "Gateway returns 500"})
+    number = node["number"]
+    about = await open_ticket(actors, body={**PROBLEM, "title": f"Follow-up to {number}, 100% CPU"})
+
+    async def search(q):
+        page = await actors.call("contributor", "GET", "/api/tickets", params={"q": q})
+        assert page.status_code == 200, page.text
+        return [t["key"] for t in page.json()["items"]]
+
+    assert await search("node-12") == [node["key"]]
+    assert await search("disk full on node-12") == [node["key"]]
+    assert await search("500") == [gateway["key"]]
+    # part of a word, as while typing; % and _ are ordinary characters
+    assert await search("gatew") == [gateway["key"]]
+    assert await search("100%") == [about["key"]]
+    assert await search("n_de") == []
+    # a ticket's own number comes first, then tickets that mention it
+    assert await search(str(number)) == [node["key"], about["key"]]
+    assert await search(f"#{number}") == [node["key"], about["key"]]
+    assert await search(f"ops-{number}") == [node["key"]]
+    assert await search("²") == [] and await search("9" * 30) == []
+
+
+@pytest.mark.parametrize(
+    ("ref", "number"),
+    [
+        ("1042", 1042),
+        (" ops-1042 ", 1042),
+        ("#1042", 1042),
+        ("node-12", None),
+        ("OPS-", None),
+        ("OPS-²", None),
+        ("OPS-99999999999", None),
+        ("disk full on node-12", None),
+    ],
+)
+def test_ticket_refs(ref, number):
+    assert parse_ticket_ref(ref, "OPS") == number
+
+
+async def test_links_with_an_older_prefix_still_open(actors):
+    t = await open_ticket(actors)
+    assert (await actors.call("user", "GET", f"/api/tickets/OLD-{t['number']}")).status_code == 200
+    for ref in ("OPS-99999999999", "OPS-²", "nonsense"):
+        assert (await actors.call("user", "GET", f"/api/tickets/{ref}")).status_code == 404
+
+
+async def test_a_jira_key_is_not_a_duplicate_ticket(actors):
+    first = await open_ticket(actors)
+    second = await open_ticket(actors)
+    resp = await move(actors, "contributor", second["key"], "duplicate",
+                      duplicate_of=f"SHOP-{first['number']}")  # fmt: skip
+    assert resp.status_code == 422
+
+
+async def test_titles_are_one_line(actors):
+    t = await open_ticket(actors, body={**PROBLEM, "title": "  Deploys\nhang \t at migrations "})
+    assert t["title"] == "Deploys hang at migrations"
+    blank = await actors.call("user", "POST", "/api/tickets", json={**PROBLEM, "title": "    "})
+    assert blank.status_code == 422
+
+
+async def test_values_postgres_refuses_are_a_422(actors):
+    """They were a server error."""
+    nul = await actors.call("user", "POST", "/api/tickets", json={**PROBLEM, "title": "a\0b c"})
+    search = await actors.call("user", "GET", "/api/tickets", params={"q": "a\0b"})
+    page = await actors.call("user", "GET", "/api/tickets", params={"page": 10**18})
+    assert [nul.status_code, search.status_code, page.status_code] == [422, 422, 422]
+    assert "can't be used" in nul.json()["detail"]
 
 
 # --- attachments ----------------------------------------------------------------------------

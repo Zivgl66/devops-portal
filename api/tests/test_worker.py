@@ -37,6 +37,19 @@ async def test_emails_are_sent_once(actors, db):
     ]
 
 
+async def test_subjects_are_one_line(actors, db):
+    """An email header can't contain a line break: the email was retried, then dropped."""
+    async with db() as session:
+        session.add(
+            EmailOutbox(to_address="uma@example.dev", subject="Two\nlines", text_body="t",
+                        html_body="<p>t</p>", kind="status")
+        )  # fmt: skip
+        await session.commit()
+        mailer = RecordingMailer()
+        assert await deliver_emails(session, mailer, datetime.now(UTC)) == 1
+    assert mailer.sent == [("uma@example.dev", "Two lines")]
+
+
 async def test_failed_emails_back_off(actors, db):
     await open_ticket(actors, body=PROBLEM)
     now = datetime.now(UTC)
