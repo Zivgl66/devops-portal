@@ -6,8 +6,9 @@ the API's NotificationHub pushes "something new" to open browsers via Postgres N
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -96,6 +97,46 @@ async def people_following(session: AsyncSession, ticket: Ticket) -> list[User]:
     if ticket.assignee:
         people.append(ticket.assignee)
     return people
+
+
+# --- take back --------------------------------------------------------------------------------
+
+
+async def unquote(
+    session: AsyncSession, settings: Settings, ticket: Ticket, text: str, written_at: datetime
+) -> None:
+    """Someone took back a comment. Take it out of the bells that quote it, and drop emails with it
+    that haven't gone out yet. The notifications were written together with the comment."""
+    first_line = text.split("\n", 1)[0][:200]
+    window = (written_at - timedelta(seconds=10), written_at + timedelta(seconds=10))
+    readers = await session.scalars(
+        update(Notification)
+        .where(
+            Notification.ticket_id == ticket.id,
+            Notification.created_at.between(*window),
+            Notification.body.contains(first_line, autoescape=True),
+        )
+        .values(body="(removed)")
+        .returning(Notification.user_id)
+        .execution_options(synchronize_session=False)
+    )
+    for user_id in set(readers):  # open pages load the bell again
+        await session.execute(select(func.pg_notify(CHANNEL, str(user_id))))
+    waiting = (
+        select(EmailOutbox.id)
+        .where(
+            EmailOutbox.sent_at.is_(None),
+            EmailOutbox.created_at.between(*window),
+            EmailOutbox.text_body.contains(first_line, autoescape=True),
+            EmailOutbox.text_body.contains(f"{ticket_url(settings, ticket)}\n", autoescape=True),
+        )
+        .with_for_update(skip_locked=True)  # one that's being sent right now can't be stopped
+    )
+    await session.execute(
+        delete(EmailOutbox)
+        .where(EmailOutbox.id.in_(waiting))
+        .execution_options(synchronize_session=False)
+    )
 
 
 # --- send -------------------------------------------------------------------------------------

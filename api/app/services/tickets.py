@@ -31,6 +31,7 @@ from app.services.notify import (
     notify,
     people_following,
     team_members,
+    unquote,
     watchers,
 )
 
@@ -577,6 +578,36 @@ async def add_comment(
     await session.commit()
     await session.refresh(comment)
     return comment
+
+
+def can_remove(user: CurrentUser, posted_by: uuid.UUID | None) -> bool:
+    """Taking back a comment or file: whoever posted it, and Admins."""
+    return user.id == posted_by or user.role.at_least(Role.ADMIN)
+
+
+async def remove_comment(
+    session: AsyncSession,
+    ticket: Ticket,
+    user: CurrentUser,
+    settings: Settings,
+    comment_id: uuid.UUID,
+) -> None:
+    """For something posted by mistake, such as a password. The timeline keeps a note that
+    a comment was removed, but not its text."""
+    # locked: if two people remove it at once, the second is told that it's gone
+    comment = await session.get(Comment, comment_id, with_for_update={"of": Comment})
+    hidden = comment is not None and comment.internal and not is_team(user)
+    if comment is None or comment.ticket_id != ticket.id or hidden:
+        raise TicketError(404, "comment not found")
+    if not can_remove(user, comment.author_id):
+        raise TicketError(403, "only its author or an admin can remove a comment")
+    await unquote(session, settings, ticket, comment.body, comment.created_at)
+    author = comment.author.display_name if comment.author else None
+    await session.delete(comment)
+    record(
+        session, ticket, user.id, "comment_removed", {"author": author}, internal=comment.internal
+    )
+    await session.commit()
 
 
 async def set_watching(

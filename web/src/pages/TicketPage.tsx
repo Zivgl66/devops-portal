@@ -12,6 +12,7 @@ import {
   Lock,
   Paperclip,
   Plus,
+  Trash2,
   X,
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
@@ -175,7 +176,7 @@ function TicketView({
             <KnowledgeCard ticketKey={ticket.key} />
           )}
           <AttachmentsCard ticket={ticket} action={action} />
-          <Activity ticket={ticket} />
+          <Activity ticket={ticket} action={action} />
           <Composer ticket={ticket} action={action} />
         </div>
         <aside className="space-y-6">
@@ -266,6 +267,62 @@ function ResolutionCard({ ticket }: { ticket: TicketDetail }) {
   );
 }
 
+/** A small bin that asks first: for something posted by mistake. */
+function RemoveButton({
+  label,
+  path,
+  action,
+  children,
+}: {
+  label: string;
+  path: string;
+  action: Action;
+  children: ReactNode;
+}) {
+  const [asking, setAsking] = useState(false);
+
+  async function remove() {
+    if (await action.run(path, path, { method: "DELETE" })) setAsking(false);
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          action.clearError();
+          setAsking(true);
+        }}
+        className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+        aria-label={label}
+        title={label}
+      >
+        <Trash2 className="size-4" aria-hidden />
+      </button>
+      {asking && (
+        <Dialog
+          open
+          title={`${label}?`}
+          onClose={() => setAsking(false)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setAsking(false)}>
+                Cancel
+              </Button>
+              <Button variant="danger" busy={action.busy === path} onClick={() => void remove()}>
+                Remove
+              </Button>
+            </>
+          }
+        >
+          {action.error && <ErrorBanner>{action.error.message}</ErrorBanner>}
+          <p className="text-sm text-slate-600">{children}</p>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 function AttachmentsCard({ ticket, action }: { ticket: TicketDetail; action: Action }) {
   const { getToken } = useAuth();
   const input = useRef<HTMLInputElement>(null);
@@ -329,6 +386,12 @@ function AttachmentsCard({ ticket, action }: { ticket: TicketDetail; action: Act
               >
                 <Download className="size-4" aria-hidden />
               </button>
+              {a.can_remove && (
+                <RemoveButton label={`Remove ${a.filename}`} path={`/attachments/${a.id}`} action={action}>
+                  The file is deleted for everyone, and the timeline says that you removed it. If it had a password or
+                  key in it, change that too: someone may have downloaded the file already.
+                </RemoveButton>
+              )}
             </li>
           ))}
         </ul>
@@ -368,6 +431,12 @@ function describeEvent(item: ActivityItem): ReactNode {
       return <>{b(who)} removed {b(d.user)} from watchers</>;
     case "attachment_added":
       return <>{b(who)} attached {b(d.filename)}</>;
+    case "attachment_removed":
+      return <>{b(who)} removed the file {b(d.filename)}</>;
+    case "comment_removed": {
+      const what = item.internal ? "an internal note" : "a comment";
+      return <>{b(who)} removed {what}{d.author && d.author !== who ? <> by {b(d.author)}</> : null}</>;
+    }
     case "root_cause":
       return <>{b(who)} recorded the root cause</>;
     case "sla_breached":
@@ -409,7 +478,7 @@ function describeEvent(item: ActivityItem): ReactNode {
   }
 }
 
-function Activity({ ticket }: { ticket: TicketDetail }) {
+function Activity({ ticket, action }: { ticket: TicketDetail; action: Action }) {
   return (
     <section aria-label="Activity">
       <h2 className="mb-3 text-sm font-semibold text-slate-900">Activity</h2>
@@ -435,6 +504,19 @@ function Activity({ ticket }: { ticket: TicketDetail }) {
                   <time dateTime={item.created_at} title={formatDateTime(item.created_at)}>
                     {timeAgo(item.created_at)}
                   </time>
+                  {item.can_remove && (
+                    <span className="-my-1.5 ml-auto">
+                      <RemoveButton
+                        label={item.internal ? "Remove this note" : "Remove this comment"}
+                        path={`/comments/${item.id}`}
+                        action={action}
+                      >
+                        It disappears from the ticket and from everyone's notifications, and the timeline says that you
+                        removed it. Emails that have already gone out can't be taken back, so if it had a password or key
+                        in it, change that too.
+                      </RemoveButton>
+                    </span>
+                  )}
                 </div>
                 <p className="text-sm whitespace-pre-wrap text-slate-800">{item.body}</p>
               </div>
