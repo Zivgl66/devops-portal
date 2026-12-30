@@ -267,6 +267,62 @@ function ResolutionCard({ ticket }: { ticket: TicketDetail }) {
   );
 }
 
+/** A small bin that asks first: for something posted by mistake. */
+function RemoveButton({
+  label,
+  path,
+  action,
+  children,
+}: {
+  label: string;
+  path: string;
+  action: Action;
+  children: ReactNode;
+}) {
+  const [asking, setAsking] = useState(false);
+
+  async function remove() {
+    if (await action.run(path, path, { method: "DELETE" })) setAsking(false);
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          action.clearError();
+          setAsking(true);
+        }}
+        className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+        aria-label={label}
+        title={label}
+      >
+        <Trash2 className="size-4" aria-hidden />
+      </button>
+      {asking && (
+        <Dialog
+          open
+          title={`${label}?`}
+          onClose={() => setAsking(false)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setAsking(false)}>
+                Cancel
+              </Button>
+              <Button variant="danger" busy={action.busy === path} onClick={() => void remove()}>
+                Remove
+              </Button>
+            </>
+          }
+        >
+          {action.error && <ErrorBanner>{action.error.message}</ErrorBanner>}
+          <p className="text-sm text-slate-600">{children}</p>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 function AttachmentsCard({ ticket, action }: { ticket: TicketDetail; action: Action }) {
   const { getToken } = useAuth();
   const input = useRef<HTMLInputElement>(null);
@@ -341,62 +397,6 @@ function AttachmentsCard({ ticket, action }: { ticket: TicketDetail; action: Act
         </ul>
       )}
     </Card>
-  );
-}
-
-/** A small bin that asks first: for something posted by mistake. */
-function RemoveButton({
-  label,
-  path,
-  action,
-  children,
-}: {
-  label: string;
-  path: string;
-  action: Action;
-  children: ReactNode;
-}) {
-  const [asking, setAsking] = useState(false);
-
-  async function remove() {
-    if (await action.run(path, path, { method: "DELETE" })) setAsking(false);
-  }
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => {
-          action.clearError();
-          setAsking(true);
-        }}
-        className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-        aria-label={label}
-        title={label}
-      >
-        <Trash2 className="size-4" aria-hidden />
-      </button>
-      {asking && (
-        <Dialog
-          open
-          title={`${label}?`}
-          onClose={() => setAsking(false)}
-          footer={
-            <>
-              <Button variant="secondary" onClick={() => setAsking(false)}>
-                Cancel
-              </Button>
-              <Button variant="danger" busy={action.busy === path} onClick={() => void remove()}>
-                Remove
-              </Button>
-            </>
-          }
-        >
-          {action.error && <ErrorBanner>{action.error.message}</ErrorBanner>}
-          <p className="text-sm text-slate-600">{children}</p>
-        </Dialog>
-      )}
-    </>
   );
 }
 
