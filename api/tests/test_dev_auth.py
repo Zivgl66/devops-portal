@@ -28,6 +28,7 @@ async def test_contributor_persona(client):
 
 async def test_user_persona(client):
     me = (await client.get("/api/me", headers=await dev_headers(client, "user"))).json()
+    assert me["features"]["ticket_prefix"] == "OPS"
     assert me["role"] == "user"
     assert me["team"] == "Payments"
     assert me["permissions"] == {

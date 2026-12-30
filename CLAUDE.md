@@ -41,6 +41,7 @@ plan. Keep the phase status in README.md current.
   `anthropic` SDK for every provider (LiteLLM proxy, Anthropic, Bedrock).
 - Web: Tailwind v4, brand color tokens in `src/styles.css`, shared pieces in
   `src/components/ui.tsx`; merge classes with `cn()` (`src/lib/cn.ts`) so callers can override.
+  Show text that people or the assistant wrote with `<RichText>` (links, ticket numbers, code).
 - Tickets: workflow rules live in `api/app/services/tickets.py` (TEAM/REQUESTER_TRANSITIONS).
   The API returns `permissions` with each ticket and the UI only renders what it allows.
 - Forms: definitions + validation in `api/app/forms.py`; the UI mirrors `show_if` in
