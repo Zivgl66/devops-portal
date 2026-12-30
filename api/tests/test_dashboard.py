@@ -313,6 +313,35 @@ async def test_volume_matches_hand_written_sql(db, world):
     assert (v.opened, v.done) == (opened, done) == (6, 5)
 
 
+async def test_withdrawn_tickets(db, world):
+    """D's requester gives up on it. It leaves the backlog, so it counts as done, but nobody on the
+    team closed it, and there was no fix that could turn out not to work."""
+    async with db() as s:
+        before = [
+            (await metrics.why(s, F, "OPS")).reopen,
+            (await metrics.people(s, F, "OPS")).closed_by,
+        ]
+        ticket = await s.get(Ticket, world.tickets["D"].id)
+        ticket.status, ticket.closed_at = "closed", at(7, 1)
+        s.add(
+            TicketEvent(
+                ticket_id=ticket.id,
+                actor_id=ticket.requester_id,
+                type="status_changed",
+                data={"from": "new", "to": "closed", "withdrawn": True},
+                created_at=at(7, 1),
+            )
+        )
+        await s.flush()
+        v = await metrics.volume(s, F, "day")
+        after = [
+            (await metrics.why(s, F, "OPS")).reopen,
+            (await metrics.people(s, F, "OPS")).closed_by,
+        ]
+    assert (v.done, v.open_now) == (6, 3) and v.series[6].done == 1
+    assert after == before
+
+
 @pytest.mark.parametrize(
     ("filters", "opened", "done", "open_now"),
     [

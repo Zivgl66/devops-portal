@@ -48,8 +48,12 @@ TEAM_TRANSITIONS: dict[str, tuple[str, ...]] = {
     "rejected": ("triaged",),
     "duplicate": ("triaged",),
 }
-# What the person who opened the ticket may do: confirm a fix, or say it's still broken.
-REQUESTER_TRANSITIONS: dict[str, tuple[str, ...]] = {"resolved": ("closed", "in_progress")}
+# What the person who opened the ticket may do: withdraw it while it's open, then confirm the fix
+# or say it's still broken. They get this on top of the team's moves if they're on the team.
+REQUESTER_TRANSITIONS: dict[str, tuple[str, ...]] = {
+    **dict.fromkeys(OPEN_STATUSES, ("closed",)),
+    "resolved": ("closed", "in_progress"),
+}
 
 STATUS_LABEL = {
     "new": "New",
@@ -111,11 +115,12 @@ async def get_visible_ticket(session: AsyncSession, number: int, user: CurrentUs
 
 
 def allowed_transitions(ticket: Ticket, user: CurrentUser) -> list[str]:
+    allowed: list[str] = []
     if is_team(user):
-        return list(TEAM_TRANSITIONS.get(ticket.status, ()))
+        allowed += TEAM_TRANSITIONS.get(ticket.status, ())
     if ticket.requester_id == user.id:
-        return list(REQUESTER_TRANSITIONS.get(ticket.status, ()))
-    return []
+        allowed += REQUESTER_TRANSITIONS.get(ticket.status, ())
+    return list(dict.fromkeys(allowed))
 
 
 # --- timeline ----------------------------------------------------------------------------
@@ -351,6 +356,8 @@ async def change_status(
         data["duplicate_of"] = ticket_key(settings.ticket_prefix, target.number)
     elif to == "closed":
         ticket.closed_at = now
+        if old in OPEN_STATUSES:
+            data["withdrawn"] = True
 
     if to in OPEN_STATUSES and old in DONE_STATUSES:  # reopened
         if not is_team(user) and not comment:
@@ -412,7 +419,7 @@ async def change_status(
         others,
         ticket=ticket,
         kind="status",
-        title=f"{key} is now {STATUS_LABEL[to]}",
+        title=f"{key} was withdrawn" if "withdrawn" in data else f"{key} is now {STATUS_LABEL[to]}",
         body=f"{ticket.title}" + (f"\n\n{user.name}: {excerpt(comment)}" if comment else ""),
         actor_id=user.id,
     )

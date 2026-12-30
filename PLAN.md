@@ -25,7 +25,7 @@ and a read-only diagnosis agent investigates new tickets and proposes a fix for 
 | Forms | **Admin form builder**: ticket types and their fields are edited in the UI and versioned |
 | Visibility | A User sees **their own tickets and their team's** |
 | Alerts | **Email (AWS SES) + in-app notifications** |
-| Workflow | Fixed: `New → Triaged → In Progress ⇄ Waiting on User → Resolved → Closed`, plus `Rejected` / `Duplicate`. Closing requires a **resolution category + root cause** |
+| Workflow | Fixed: `New → Triaged → In Progress ⇄ Waiting on User → Resolved → Closed`, plus `Rejected` / `Duplicate`. Closing requires a **resolution category + root cause**, unless the requester withdraws the ticket because they no longer need it |
 | SLA | **P1–P4 with response and resolution timers**, breach warnings, compliance on the dashboard |
 | Assignment | **Admin/lead assigns** + **self-assign ("Take it")** |
 | Ticket view | Public comment thread, internal notes, attachments, watchers/CC, Jira link |

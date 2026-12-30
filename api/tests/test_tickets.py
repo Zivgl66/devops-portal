@@ -57,7 +57,7 @@ async def test_create_ticket(actors):
     assert t["fields"]["components"] == ["repo", "pipeline", "database"]  # form order
     assert t["form_version"] == 1
     assert event_types(t) == ["created"]
-    assert t["permissions"]["transitions"] == []  # the requester can't triage
+    assert t["permissions"]["transitions"] == ["closed"]  # withdraw it, but not triage it
 
 
 async def test_create_reports_field_errors(actors):

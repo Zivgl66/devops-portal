@@ -75,7 +75,7 @@ def clock(ticket: Ticket, which: Literal["response", "resolution"], now: datetim
     if done is not None:
         return Clock("met" if done <= due else "missed", due, warn)
     if ticket.status not in OPEN:
-        return Clock("stopped", due, warn)  # rejected / duplicate: not counted
+        return Clock("stopped", due, warn)  # rejected, duplicate or withdrawn: not counted
     if ticket.sla_paused_at is not None:
         return Clock("paused", due, warn)
     if now >= due:

@@ -11,13 +11,14 @@ Definitions (the dashboard's tooltips repeat these):
 
 * *Opened*: tickets created in the range.
 * *Done*: status changes in the range into resolved, rejected or duplicate (one ticket that is
-  resolved, reopened and resolved again counts twice: this is throughput).
+  resolved, reopened and resolved again counts twice: this is throughput), and tickets withdrawn by
+  their requester. Those only count here, not in the reopen rate or in anyone's closed tickets.
 * *MTTA*: first_response_at - created_at, over tickets created in the range that got a response.
 * *MTTR*: resolved_at - created_at (wall clock), over tickets resolved in the range and not
   reopened since.
 * *SLA compliance*: over tickets created in the range, met / (met + missed) per clock, using the
-  stored due dates (they already include paused time). Rejected and duplicate tickets that never
-  got there are left out, like the ticket page's "stopped" clock.
+  stored due dates (they already include paused time). Rejected, duplicate and withdrawn tickets
+  that never got there are left out, like the ticket page's "stopped" clock.
 * *Reopen rate*: of the tickets that were done in the range, the share reopened afterwards.
 * *Time in status*: built from the ticket's status_changed events, for tickets created in the
   range; a status the ticket is still in counts up to now.
@@ -262,14 +263,17 @@ def bucket_starts(start: datetime, end: datetime, bucket: Bucket) -> list[date]:
     return out
 
 
-def _done_events(f: Filters) -> Select[Any]:
+def _done_events(f: Filters, *, withdrawn: bool = False) -> Select[Any]:
     """Status changes into a done state in the range, for tickets matching the filters."""
+    done = TicketEvent.data["to"].astext.in_(DONE_TARGETS)
+    if withdrawn:
+        done = or_(done, TicketEvent.data.has_key("withdrawn"))
     return (
         select(TicketEvent.ticket_id, TicketEvent.created_at, TicketEvent.actor_id)
         .join(Ticket, Ticket.id == TicketEvent.ticket_id)
         .where(
             TicketEvent.type == "status_changed",
-            TicketEvent.data["to"].astext.in_(DONE_TARGETS),
+            done,
             TicketEvent.created_at >= f.start,
             TicketEvent.created_at < f.end,
             *f.clauses(),
@@ -302,7 +306,7 @@ async def volume(session: AsyncSession, f: Filters, bucket: Bucket = "day") -> V
         .where(*f.created_in_range())
         .group_by(first)
     )
-    done_sub = _done_events(f).subquery()
+    done_sub = _done_events(f, withdrawn=True).subquery()
     done_q = select(
         func.date_trunc(unit, func.timezone("UTC", done_sub.c.created_at)), func.count()
     ).group_by(first)
