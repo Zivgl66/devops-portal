@@ -69,7 +69,8 @@ storage:
     accessModes: [ReadWriteOnce]
     existingClaim: ""
   # s3: AWS S3 or any S3-compatible store; credentials come from the usual AWS chain
-  # (IRSA / pod identity, or AWS_* keys in the existing Secret)
+  # (IRSA / pod identity, or AWS_* keys in the existing Secret). They need s3:GetObject,
+  # s3:PutObject and s3:DeleteObject (for removing an attachment) on the bucket's objects.
   s3:
     bucket: ""
     prefix: attachments/

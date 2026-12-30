@@ -149,6 +149,7 @@ export interface ActivityItem {
   body?: string | null;
   type?: string | null;
   data?: Record<string, unknown> | null;
+  can_remove: boolean;
 }
 
 export interface Attachment {
@@ -158,6 +159,7 @@ export interface Attachment {
   size: number;
   uploaded_by: UserRef | null;
   created_at: string;
+  can_remove: boolean;
 }
 
 export interface TicketDetail extends TicketSummary {

@@ -49,7 +49,7 @@ test("a request travels from a user to the DevOps team and back", async ({ brows
   await expect(cole.getByText("Waiting on requester").first()).toBeVisible();
 
   await cole.getByLabel("Internal note").check();
-  await cole.getByLabel("Comment").fill("Probably payments-prod; check the quota first.");
+  await cole.getByLabel("Comment", { exact: true }).fill("Probably payments-prod; check the quota first.");
   await cole.getByRole("button", { name: "Add note" }).click();
   await expect(cole.getByText("check the quota first")).toBeVisible();
 
@@ -58,7 +58,7 @@ test("a request travels from a user to the DevOps team and back", async ({ brows
   await expect(uma.getByText("Which AWS account should the database live in?")).toBeVisible();
   await expect(uma.getByText("check the quota first")).toHaveCount(0);
   await expect(uma.getByText("The DevOps team is waiting for your answer.")).toBeVisible();
-  await uma.getByLabel("Comment").fill("The payments-prod account, please.");
+  await uma.getByLabel("Comment", { exact: true }).fill("The payments-prod account, please.");
   await uma.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(uma.getByText("because the requester replied")).toBeVisible();
 

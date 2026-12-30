@@ -1,3 +1,4 @@
+import logging
 import tempfile
 import uuid
 from datetime import UTC, datetime
@@ -31,6 +32,7 @@ from app.services import tickets as svc
 from app.services.jira import JiraClient
 from app.storage import ALLOWED_TYPES, INLINE_TYPES, Storage
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["tickets"])
 
 
@@ -139,6 +141,7 @@ class AttachmentOut(BaseModel):
     size: int
     uploaded_by: UserRef | None
     created_at: datetime
+    can_remove: bool
 
 
 class ActivityItem(BaseModel):
@@ -150,6 +153,7 @@ class ActivityItem(BaseModel):
     body: str | None = None  # comments
     type: str | None = None  # events
     data: dict[str, Any] | None = None
+    can_remove: bool = False  # comments
 
 
 class TicketPermissions(BaseModel):
@@ -233,6 +237,7 @@ async def detail(
             internal=c.internal,
             actor=UserRef.of(c.author),
             body=c.body,
+            can_remove=svc.can_remove(user, c.author_id),
         )
         for c in (await session.scalars(comment_q)).all()
     ] + [
@@ -305,6 +310,7 @@ async def detail(
                 size=a.size,
                 uploaded_by=UserRef.of(a.uploaded_by),
                 created_at=a.created_at,
+                can_remove=svc.can_remove(user, a.uploaded_by_id),
             )
             for a in attachments
         ],
@@ -587,6 +593,19 @@ async def add_comment(
     return await detail(request, session, await _reload(session, ticket.id), user)
 
 
+@router.delete("/tickets/{ref}/comments/{comment_id}")
+async def remove_comment(
+    ref: str, comment_id: uuid.UUID, request: Request, user: CurrentUserDep, session: SessionDep
+) -> TicketDetail:
+    """Take back a comment or an internal note."""
+    ticket = await _load(session, _number(ref), user)
+    try:
+        await svc.remove_comment(session, ticket, user, _settings(request), comment_id)
+    except svc.TicketError as exc:
+        raise _raise(exc) from exc
+    return await detail(request, session, await _reload(session, ticket.id), user)
+
+
 class WatcherIn(BaseModel):
     user_id: uuid.UUID
 
@@ -736,6 +755,30 @@ async def upload_attachment(
 
     session.add(attachment)
     svc.record(session, ticket, user.id, "attachment_added", {"filename": filename, "size": size})
+    await session.commit()
+    return await detail(request, session, await _reload(session, ticket.id), user)
+
+
+@router.delete("/tickets/{ref}/attachments/{attachment_id}")
+async def remove_attachment(
+    ref: str, attachment_id: uuid.UUID, request: Request, user: CurrentUserDep, session: SessionDep
+) -> TicketDetail:
+    """Take back a file: it's deleted from the storage too."""
+    ticket = await _load(session, _number(ref), user)
+    attachment = await session.get(Attachment, attachment_id)
+    if attachment is None or attachment.ticket_id != ticket.id:
+        raise HTTPException(404, "attachment not found")
+    if not svc.can_remove(user, attachment.uploaded_by_id):
+        raise HTTPException(403, "only the person who attached a file or an admin can remove it")
+    await session.delete(attachment)
+    svc.record(session, ticket, user.id, "attachment_removed", {"filename": attachment.filename})
+    await session.flush()
+    storage: Storage = request.app.state.storage
+    try:  # before the commit: if this fails, the file stays listed and can be removed again
+        await storage.delete(attachment.storage_key)
+    except Exception as exc:
+        log.exception("could not delete %s", attachment.storage_key)
+        raise HTTPException(502, "the file couldn't be deleted; try again in a moment") from exc
     await session.commit()
     return await detail(request, session, await _reload(session, ticket.id), user)
 
