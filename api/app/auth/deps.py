@@ -18,6 +18,12 @@ from app.services.users import sync_user
 
 _bearer = HTTPBearer(auto_error=False)
 
+# The request's database session. scope="function" closes it when the handler returns, before the
+# response is sent, so a live stream or a slow download doesn't keep a pooled connection for as
+# long as the browser stays connected. Always use this alias: a Depends(get_session) with another
+# scope would open a second session in the same request.
+SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
+
 
 @dataclass(frozen=True)
 class CurrentUser:
@@ -58,8 +64,8 @@ async def get_principal(
 
 async def get_current_user(
     request: Request,
-    principal: Principal = Depends(get_principal),
-    session: AsyncSession = Depends(get_session),
+    principal: Annotated[Principal, Depends(get_principal)],
+    session: SessionDep,
 ) -> CurrentUser:
     user = await sync_user(session, principal, getattr(request.app.state, "graph", None))
     if not user.is_active:
@@ -84,7 +90,6 @@ def require_role(minimum: Role) -> Callable[..., Awaitable[CurrentUser]]:
     return dependency
 
 
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
 CurrentUserDep = Annotated[CurrentUser, Depends(get_current_user)]
 ContributorDep = Annotated[CurrentUser, Depends(require_role(Role.CONTRIBUTOR))]
 AdminDep = Annotated[CurrentUser, Depends(require_role(Role.ADMIN))]

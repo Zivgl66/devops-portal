@@ -32,6 +32,9 @@ plan. Keep the phase status in README.md current.
 - Auth: the token is the source of truth for roles. Guard endpoints with `CurrentUserDep`,
   `ContributorDep` or `AdminDep` from `app/auth/deps.py`, and mirror the guard in the UI with
   `<RequireRole>`.
+- A request's session (`SessionDep`) closes when the handler returns, before the response is sent.
+  A streaming response that needs the database opens its own from `app.state.sessionmaker`
+  (see the chat endpoint) and never holds one while it waits.
 - Integrations are **connectors** (`app/connectors/`): a type with a pydantic config schema,
   secret fields and a `test()`. Sources: Git YAML (Helm ConfigMap) > admin UI (DB, Fernet-encrypted
   secrets) > deprecated env. Never return secret values from the API.
