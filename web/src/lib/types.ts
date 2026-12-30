@@ -264,6 +264,8 @@ export interface TeamRow {
   id: string;
   name: string;
   members: number;
+  /** Directory departments whose people land in this team. */
+  departments: string[];
 }
 
 export interface KubernetesInfra {
