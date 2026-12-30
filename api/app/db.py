@@ -16,6 +16,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import Request
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -63,6 +64,16 @@ def make_engine(settings: Settings, *, direct: bool = False) -> AsyncEngine:
 
 def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def lock_row(session: AsyncSession, model: Any, where: ColumnElement[bool]) -> None:
+    """Claim a row before changing it: others who want to change it wait until we commit.
+
+    Load the row after this call, not before, so every check sees what the previous change left
+    behind. (One joined SELECT ... FOR UPDATE isn't enough: after a wait Postgres re-reads only
+    the locked table, not the joined ones.) Adding rows that point at this one isn't blocked.
+    """
+    await session.execute(select(model.id).where(where).with_for_update(key_share=True))
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:

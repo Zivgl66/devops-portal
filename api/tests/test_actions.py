@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import update
 
+from app.agent import actions
 from app.models import AgentAction
 from scripts import fake_ops
 from tests.test_adapters import TRANSPORTS, add_connector, mapped_ticket, run, step
@@ -301,6 +302,34 @@ async def test_an_approval_waits_for_the_agent_container(wired, db):
     state = (await actors.call("contributor", "GET", f"/api/tickets/{key}/agent")).json()
     assert state["runs"][0]["actions"][0]["status"] == "undone"
     assert await work_actions(db, app.state.settings, TRANSPORTS) == 0
+
+
+async def test_an_undo_is_taken_by_one_agent(wired, db):
+    """With several agent replicas, each one that polled during an undo took it again."""
+    actors, app = wired
+    await add_connector(actors, "bitbucket", bitbucket(), {"token": "t0k"})
+    key = await mapped_ticket(actors, BB_INFRA)
+    action = (await run(app, db, actors, key))["actions"][0]
+    await act(actors, action["id"], "approve")
+    app.state.agent_inline = False  # from here on this test is the agent
+    assert (await act(actors, action["id"], "undo")).status_code == 200
+
+    async with db() as one, db() as two:
+        taken = await actions.claim(one)
+        assert str(taken.id) == action["id"] and taken.status == "undoing"
+        assert await actions.claim(two) is None
+        # that agent died: the change goes back to "done", and the undo can be tried again
+        assert await actions.reap(two, 900) == 0  # not yet
+        await two.execute(
+            update(AgentAction).values(undone_at=datetime.now(UTC) - timedelta(hours=1))
+        )
+        assert await actions.reap(two, 900) == 1
+    state = (await actors.call("contributor", "GET", f"/api/tickets/{key}/agent")).json()
+    back = state["runs"][0]["actions"][0]
+    assert back["status"] == "done" and "stopped while undoing" in back["error"]
+    app.state.agent_inline = True
+    undone = (await act(actors, action["id"], "undo")).json()["runs"][0]["actions"][0]
+    assert undone["status"] == "undone" and undone["error"] is None
 
 
 async def test_the_agent_answers_connection_tests_the_api_queues(wired, db):

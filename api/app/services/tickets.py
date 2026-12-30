@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import CurrentUser
 from app.auth.principal import Role
 from app.config import Settings
+from app.db import lock_row
 from app.forms import FormValidationError, clean_values, parse_fields
 from app.models import (
     AiSuggestion,
@@ -101,9 +102,17 @@ def visibility_clause(user: CurrentUser) -> ColumnElement[bool]:
     return or_(*conditions)
 
 
-async def get_visible_ticket(session: AsyncSession, number: int, user: CurrentUser) -> Ticket:
+async def get_visible_ticket(
+    session: AsyncSession, number: int, user: CurrentUser, *, lock: bool = False
+) -> Ticket:
+    """The ticket, if this user may see it. Pass lock=True to change it: changes to one ticket
+    then happen one after the other, each checked against the state the last one left."""
+    if lock:
+        await lock_row(session, Ticket, Ticket.number == number)
     ticket = await session.scalar(
-        select(Ticket).where(Ticket.number == number, visibility_clause(user))
+        select(Ticket)
+        .where(Ticket.number == number, visibility_clause(user))
+        .execution_options(populate_existing=lock)
     )
     if ticket is None:  # 404 rather than 403: don't reveal that the ticket exists
         raise TicketError(404, "ticket not found")

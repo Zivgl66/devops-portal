@@ -43,9 +43,12 @@ def _settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
-async def _load(session: AsyncSession, number: int, user: CurrentUser) -> Ticket:
+async def _load(
+    session: AsyncSession, number: int, user: CurrentUser, *, lock: bool = False
+) -> Ticket:
+    """lock=True in every endpoint that changes the ticket (see get_visible_ticket)."""
     try:
-        return await svc.get_visible_ticket(session, number, user)
+        return await svc.get_visible_ticket(session, number, user, lock=lock)
     except svc.TicketError as exc:
         raise _raise(exc) from exc
 
@@ -509,7 +512,7 @@ class TicketUpdate(BaseModel):
 async def update_ticket(
     ref: str, body: TicketUpdate, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDetail:
-    ticket = await _load(session, _number(ref), user)
+    ticket = await _load(session, _number(ref), user, lock=True)
     changes = model_dump_set(body)
     if changes.get("priority", "") is None:
         raise HTTPException(422, "priority can't be empty")
@@ -533,7 +536,7 @@ class TransitionIn(BaseModel):
 async def transition(
     ref: str, body: TransitionIn, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDetail:
-    ticket = await _load(session, _number(ref), user)
+    ticket = await _load(session, _number(ref), user, lock=True)
     try:
         await svc.change_status(
             session,
@@ -560,7 +563,7 @@ class AssignIn(BaseModel):
 async def assign(
     ref: str, body: AssignIn, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDetail:
-    ticket = await _load(session, _number(ref), user)
+    ticket = await _load(session, _number(ref), user, lock=True)
     try:
         await svc.assign(session, ticket, user, _settings(request), body.assignee_id)
     except svc.TicketError as exc:
@@ -579,7 +582,7 @@ async def add_comment(
 ) -> TicketDetail:
     if not body.body.strip():
         raise HTTPException(422, "comment is empty")
-    ticket = await _load(session, _number(ref), user)
+    ticket = await _load(session, _number(ref), user, lock=True)
     try:
         await svc.add_comment(session, ticket, user, _settings(request), body.body, body.internal)
     except svc.TicketError as exc:
@@ -595,7 +598,7 @@ class WatcherIn(BaseModel):
 async def add_watcher(
     ref: str, body: WatcherIn, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDetail:
-    ticket = await _load(session, _number(ref), user)
+    ticket = await _load(session, _number(ref), user, lock=True)
     try:
         await svc.set_watching(session, ticket, user, _settings(request), body.user_id, True)
     except svc.TicketError as exc:
@@ -607,7 +610,7 @@ async def add_watcher(
 async def remove_watcher(
     ref: str, user_id: uuid.UUID, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDetail:
-    ticket = await _load(session, _number(ref), user)
+    ticket = await _load(session, _number(ref), user, lock=True)
     try:
         await svc.set_watching(session, ticket, user, _settings(request), user_id, False)
     except svc.TicketError as exc:
@@ -632,7 +635,7 @@ async def jira_create(
     ref: str, body: JiraCreateIn, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDetail:
     """Create a Jira issue from the ticket and link it."""
-    ticket = await _load(session, _number(ref), user)
+    ticket = await _load(session, _number(ref), user, lock=True)
     try:
         await jira_tickets.create_issue(
             session, ticket, user, _settings(request), request.app.state.jira,
@@ -648,7 +651,7 @@ async def jira_link(
     ref: str, body: JiraLinkIn, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDetail:
     """Link an existing Jira issue (key or browse URL)."""
-    ticket = await _load(session, _number(ref), user)
+    ticket = await _load(session, _number(ref), user, lock=True)
     try:
         await jira_tickets.link_issue(session, ticket, user, request.app.state.jira, body.key)
     except svc.TicketError as exc:
@@ -676,7 +679,7 @@ async def jira_refresh(
 async def jira_unlink(
     ref: str, request: Request, user: CurrentUserDep, session: SessionDep
 ) -> TicketDetail:
-    ticket = await _load(session, _number(ref), user)
+    ticket = await _load(session, _number(ref), user, lock=True)
     try:
         await jira_tickets.unlink_issue(session, ticket, user, request.app.state.jira)
     except svc.TicketError as exc:

@@ -196,15 +196,14 @@ async def auto_close(session: AsyncSession, settings: Settings, now: datetime) -
     if settings.auto_close_days <= 0 or not await _try_lock(session, LOCK_CLOSE):
         return 0
     cutoff = now - timedelta(days=settings.auto_close_days)
-    tickets = (
-        (
-            await session.scalars(
-                select(Ticket).where(Ticket.status == "resolved", Ticket.resolved_at <= cutoff)
-            )
-        )
-        .unique()
-        .all()
+    # leave out a ticket someone is changing right now (they may be reopening it); the next pass
+    # looks at it again
+    due = await session.scalars(
+        select(Ticket.id)
+        .where(Ticket.status == "resolved", Ticket.resolved_at <= cutoff)
+        .with_for_update(skip_locked=True, key_share=True)
     )
+    tickets = (await session.scalars(select(Ticket).where(Ticket.id.in_(due.all())))).unique().all()
     for ticket in tickets:
         ticket.status = "closed"
         ticket.closed_at = now
