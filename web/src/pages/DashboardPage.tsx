@@ -47,7 +47,6 @@ import {
   type Ai,
   type Count,
   type DashboardFilters,
-  type DashboardOptions,
   type Durations,
   type People,
   type Section,
@@ -55,6 +54,7 @@ import {
   type Volume,
   type Why,
 } from "../lib/dashboard";
+import { useFilterOptions } from "../lib/queries";
 import { PRIORITY_META } from "../lib/tickets";
 import type { Priority, Status } from "../lib/types";
 
@@ -414,12 +414,7 @@ function FilterBar({
   onChange: (changes: Partial<DashboardFilters>) => void;
   today: Date;
 }) {
-  const api = useApi();
-  const options = useQuery({
-    queryKey: ["dashboard", "options"],
-    queryFn: () => api<DashboardOptions>("/api/dashboard/options"),
-    staleTime: 5 * 60_000,
-  }).data;
+  const options = useFilterOptions().data;
   const preset = presetOf(filters, today);
   const set = onChange;
 
