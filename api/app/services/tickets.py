@@ -507,6 +507,21 @@ async def update_ticket(
     await session.commit()
 
 
+async def _answers_for(session: AsyncSession, ticket: Ticket) -> list[User]:
+    """Who on the team hears about a reply on a finished ticket: the assignee, or else whoever moved
+    the ticket last, or else (they may have left the team) everyone."""
+    team = {member.id: member for member in await team_members(session)}
+    moved_by = await session.scalars(
+        select(TicketEvent.actor_id)
+        .where(TicketEvent.ticket_id == ticket.id, TicketEvent.type == "status_changed")
+        .order_by(TicketEvent.created_at.desc())
+    )
+    for person in (ticket.assignee_id, *moved_by):
+        if person in team:
+            return [team[person]]
+    return list(team.values())
+
+
 async def add_comment(
     session: AsyncSession,
     ticket: Ticket,
@@ -539,7 +554,8 @@ async def add_comment(
         )
     else:
         _mark_first_response(ticket, user)
-        skip: set[uuid.UUID] = set()
+        handlers: list[User] = []
+        title = f"{user.name} replied on {key}"
         # The requester answered the team's question: hand the ticket back to the team.
         if ticket.status == "waiting_on_user" and user.id == ticket.requester_id:
             to = "in_progress" if ticket.assignee_id else "triaged"
@@ -553,17 +569,21 @@ async def add_comment(
             sla.resume(ticket, datetime.now(UTC))
             ticket.status = to
             handlers = [ticket.assignee] if ticket.assignee else await team_members(session)
-            notified = await notify(
-                session,
-                settings,
-                handlers,
-                ticket=ticket,
-                kind="requester_replied",
-                title=f"{user.name} replied on {key}",
-                body=excerpt(body),
-                actor_id=user.id,
-            )
-            skip = {u.id for u in notified}
+        # Finished tickets aren't in the queue any more: nobody would see this if they weren't told.
+        elif ticket.status in DONE_STATUSES and not is_team(user):
+            handlers = await _answers_for(session, ticket)
+            title += f", which is {STATUS_LABEL[ticket.status].lower()}"
+        notified = await notify(
+            session,
+            settings,
+            handlers,
+            ticket=ticket,
+            kind="requester_replied",
+            title=title,
+            body=excerpt(body),
+            actor_id=user.id,
+        )
+        skip = {u.id for u in notified}
         await notify(
             session,
             settings,
