@@ -8,8 +8,12 @@ the Jira card stays hidden.
 Requests never send mail themselves. Every notification it writes also queues an email in the
 `email_outbox` table, in the same transaction as the change. The **background
 jobs** (a loop inside the api pods; or `python -m app.worker`, the `worker` Deployment, with
-`api.backgroundJobs.mode: separate`) send the queue every few seconds
-and retry failures with back-off: 2, 4, 8… minutes, up to 6 attempts.
+`api.backgroundJobs.mode: separate`) send the queue every few seconds.
+
+An email that fails is tried again after 2, 4, 8, 16 and 32 minutes and then every hour, for three
+days. After half an hour of failures the admins get a notification in the bell. **Integrations →
+Email** lists what hasn't gone out and why; **Try again now** there also picks up emails the portal
+had given up on.
 
 | `PORTAL_EMAIL_BACKEND` | What happens |
 |---|---|

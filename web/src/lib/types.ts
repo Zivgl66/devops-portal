@@ -260,6 +260,24 @@ export interface UserRow {
   last_seen_at: string;
 }
 
+export interface UnsentEmail {
+  id: number;
+  to: string;
+  subject: string;
+  created_at: string;
+  attempts: number;
+  last_error: string | null;
+  /** null when the portal has given up. */
+  next_attempt_at: string | null;
+}
+
+export interface EmailStatus {
+  backend: "log" | "smtp" | "ses";
+  sender: string;
+  unsent: number;
+  items: UnsentEmail[];
+}
+
 export interface TeamRow {
   id: string;
   name: string;

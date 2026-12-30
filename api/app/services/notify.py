@@ -6,6 +6,7 @@ the API's NotificationHub pushes "something new" to open browsers via Postgres N
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,7 @@ from app.models import EmailOutbox, Notification, Ticket, User, Watcher
 from app.services.emails import render, valid_address
 
 CHANNEL = "portal_notifications"
+EMAIL_FAILING = "email_failing"  # the bell opens the admins' Email page
 
 
 @dataclass(frozen=True)
@@ -153,3 +155,20 @@ async def notify(
     for user in sent:  # delivered to listening API processes when the transaction commits
         await session.execute(select(func.pg_notify(CHANNEL, str(user.id))))
     return sent
+
+
+async def tell_admins(
+    session: AsyncSession, *, kind: str, title: str, body: str, now: datetime
+) -> None:
+    """Something is wrong with the portal itself. In every admin's bell, at most once a day per
+    kind, and never by email."""
+    lately = select(Notification.id).where(
+        Notification.kind == kind, Notification.created_at > now - timedelta(days=1)
+    )
+    if await session.scalar(lately.limit(1)) is not None:
+        return
+    for user in await admins(session):
+        session.add(
+            Notification(user_id=user.id, kind=kind, title=title, body=body, created_at=now)
+        )
+        await session.execute(select(func.pg_notify(CHANNEL, str(user.id))))

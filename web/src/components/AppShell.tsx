@@ -7,6 +7,7 @@ import {
   FileCog,
   House,
   Inbox,
+  Mail,
   Menu,
   Plug,
   Server,
@@ -83,6 +84,7 @@ const NAV: NavEntry[] = [
     icon: Plug,
     items: [
       { to: "/admin/connectors", label: "Connectors", icon: Plug, minRole: "admin" },
+      { to: "/admin/email", label: "Email", icon: Mail, minRole: "admin" },
       { to: "/admin/memory", label: "Memory", icon: Brain, minRole: "admin" },
     ],
   },

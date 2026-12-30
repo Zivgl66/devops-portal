@@ -26,12 +26,24 @@ from app.services import jira_tickets, sla
 from app.services.assistant import Assistant, AssistantError
 from app.services.emails import Mailer, make_mailer
 from app.services.jira import JiraClient, JiraError, make_jira
-from app.services.notify import admins, key_of, notify, team_members
+from app.services.notify import (
+    EMAIL_FAILING,
+    admins,
+    key_of,
+    notify,
+    team_members,
+    tell_admins,
+)
 from app.services.tickets import OPEN_STATUSES, record
 
 log = logging.getLogger("devops_portal.worker")
 
 MAX_ATTEMPTS = 6
+# A failed email is tried again after 2, 4, 8, 16 and 32 minutes and then every hour, for three
+# days in all: a mail outage over a weekend loses nothing.
+EMAIL_ATTEMPTS = 77
+EMAIL_ALERT_AFTER = 5  # failures of one email (half an hour): tell the admins
+EMAIL_FAILURES_PER_PASS = 3  # in a row: the mail server is down, so don't wait for it 50 times
 LOCK_SLA = 0x5_1A
 LOCK_JIRA = 0x7_12A
 LOCK_CLOSE = 0xC_105E
@@ -55,7 +67,7 @@ async def deliver_emails(
             select(EmailOutbox)
             .where(
                 EmailOutbox.sent_at.is_(None),
-                EmailOutbox.attempts < MAX_ATTEMPTS,
+                EmailOutbox.attempts < EMAIL_ATTEMPTS,
                 EmailOutbox.next_attempt_at <= now,
             )
             .order_by(EmailOutbox.id)
@@ -63,6 +75,8 @@ async def deliver_emails(
             .with_for_update(skip_locked=True)
         )
     ).all()
+    stuck: EmailOutbox | None = None
+    failures = 0
     sent = 0
     for email in rows:
         try:
@@ -70,13 +84,26 @@ async def deliver_emails(
         except Exception as exc:  # any failure: back off and retry later
             email.attempts += 1
             email.last_error = f"{type(exc).__name__}: {exc}"[:2000]
-            email.next_attempt_at = now + timedelta(minutes=2**email.attempts)
+            email.next_attempt_at = now + timedelta(minutes=min(2**email.attempts, 60))
             log.warning("email %s to %s failed (attempt %s): %s", email.id, email.to_address,
                         email.attempts, exc)  # fmt: skip
+            if email.attempts >= EMAIL_ALERT_AFTER:
+                stuck = email
+            failures += 1
+            if failures == EMAIL_FAILURES_PER_PASS:
+                break
         else:
             email.sent_at = now
             email.attempts += 1
             sent += 1
+            failures = 0
+    if stuck is not None:
+        await tell_admins(
+            session, kind=EMAIL_FAILING, now=now,
+            title="Some email isn't being delivered",
+            body=f"The one to {stuck.to_address} failed {stuck.attempts} times: "
+            f"{stuck.last_error}",
+        )  # fmt: skip
     await session.commit()
     return sent
 

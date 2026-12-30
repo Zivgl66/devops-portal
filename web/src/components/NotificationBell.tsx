@@ -40,6 +40,7 @@ export function NotificationBell({ align = "left" }: { align?: "left" | "right" 
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     }
     if (item.ticket_key) navigate(`/tickets/${item.ticket_key}`);
+    else if (item.kind === "email_failing") navigate("/admin/email");
   }
 
   async function readAll() {
@@ -106,7 +107,7 @@ export function NotificationBell({ align = "left" }: { align?: "left" | "right" 
                   <span
                     className={cn(
                       "mt-1.5 size-2 shrink-0 rounded-full",
-                      item.read ? "bg-transparent" : item.kind.startsWith("sla_") ? "bg-rose-500" : "bg-brand-600",
+                      item.read ? "bg-transparent" : /^sla_|_failing$/.test(item.kind) ? "bg-rose-500" : "bg-brand-600",
                     )}
                     aria-hidden
                   />

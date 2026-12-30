@@ -11,6 +11,7 @@ import type { Role } from "./lib/types";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
 import { CategoriesPage, ServicesPage } from "./pages/admin/CatalogPages";
 import { ConnectorsPage } from "./pages/admin/ConnectorsPage";
+import { EmailPage } from "./pages/admin/EmailPage";
 import { MemoryPage } from "./pages/admin/MemoryPage";
 import { SlaPage } from "./pages/admin/SlaPage";
 import { TicketTypeEditorPage } from "./pages/admin/TicketTypeEditor";
@@ -87,6 +88,7 @@ function SignedInApp() {
           <Route path="admin/sla" element={only("admin", <SlaPage />)} />
           <Route path="admin/users" element={only("admin", <AdminUsersPage />)} />
           <Route path="admin/connectors" element={only("admin", <ConnectorsPage />)} />
+          <Route path="admin/email" element={only("admin", <EmailPage />)} />
           <Route path="admin/memory" element={only("admin", <MemoryPage />)} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
