@@ -43,6 +43,8 @@ plan. Keep the phase status in README.md current.
   `src/components/ui.tsx`; merge classes with `cn()` (`src/lib/cn.ts`) so callers can override.
 - Tickets: workflow rules live in `api/app/services/tickets.py` (TEAM/REQUESTER_TRANSITIONS).
   The API returns `permissions` with each ticket and the UI only renders what it allows.
+  Endpoints that change a ticket load it with `lock=True`, so changes to one ticket happen one
+  after the other. For other rows use `app.db.lock_row()`, and load the row after it.
 - Forms: definitions + validation in `api/app/forms.py`; the UI mirrors `show_if` in
   `web/src/lib/tickets.ts`. Keep the two in step.
 - Timestamps that order the timeline are set in Python (`utcnow`), not by Postgres `now()`.

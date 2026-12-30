@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.agent import actions, runner
 from app.auth.deps import AdminDep, ContributorDep, SessionDep
+from app.db import lock_row
 from app.models import AgentAction, AgentRun, AgentStep, Ticket
 from app.services import tickets as svc
 from app.services.tickets import ticket_key
@@ -122,18 +123,22 @@ def _run_out(
     )
 
 
-async def _ticket(session: SessionDep, ref: str, user: ContributorDep) -> Ticket:
+async def _ticket(
+    session: SessionDep, ref: str, user: ContributorDep, *, lock: bool = False
+) -> Ticket:
     number = svc.parse_ticket_ref(ref)
     if number is None:
         raise HTTPException(404, "ticket not found")
     try:
-        return await svc.get_visible_ticket(session, number, user)
+        return await svc.get_visible_ticket(session, number, user, lock=lock)
     except svc.TicketError as exc:
         raise HTTPException(exc.status_code, exc.message) from exc
 
 
-async def _run(session: SessionDep, run_id: uuid.UUID) -> AgentRun:
-    run = await session.get(AgentRun, run_id)
+async def _run(session: SessionDep, run_id: uuid.UUID, *, lock: bool = False) -> AgentRun:
+    if lock:  # two people may press the button at the same moment
+        await lock_row(session, AgentRun, AgentRun.id == run_id)
+    run = await session.get(AgentRun, run_id, populate_existing=lock)
     if run is None:
         raise HTTPException(404, "run not found")
     return run
@@ -191,7 +196,7 @@ async def agent_state(
 async def start_run(
     ref: str, request: Request, user: ContributorDep, session: SessionDep
 ) -> AgentState:
-    ticket = await _ticket(session, ref, user)
+    ticket = await _ticket(session, ref, user, lock=True)
     assistant = await request.app.state.runtime.get_assistant(session)
     if assistant.client is None:
         raise HTTPException(503, "the LLM isn't configured")
@@ -208,7 +213,7 @@ async def start_run(
 async def cancel_run(
     run_id: uuid.UUID, request: Request, user: ContributorDep, session: SessionDep
 ) -> AgentState:
-    run = await _run(session, run_id)
+    run = await _run(session, run_id, lock=True)
     ticket = await _ticket(session, str(run.ticket.number), user)
     if run.status == "queued":
         run.status, run.error, run.finished_at = "cancelled", "cancelled", datetime.now(UTC)
@@ -248,8 +253,8 @@ async def share_run(
     run_id: uuid.UUID, body: ShareIn, request: Request, user: ContributorDep, session: SessionDep
 ) -> AgentState:
     """Post the (edited) diagnosis as a public comment, in the Contributor's name."""
-    run = await _run(session, run_id)
-    ticket = await _ticket(session, str(run.ticket.number), user)
+    run = await _run(session, run_id, lock=True)
+    ticket = await _ticket(session, str(run.ticket.number), user, lock=True)
     if run.status != "succeeded":
         raise HTTPException(409, "only a finished diagnosis can be shared")
     if run.shared_comment_id is not None:
@@ -271,6 +276,8 @@ async def share_run(
 async def _action(
     session: SessionDep, action_id: uuid.UUID, user: Any
 ) -> tuple[AgentAction, Ticket]:
+    # one decision at a time: approving twice would make the change twice
+    await lock_row(session, AgentAction, AgentAction.id == action_id)
     action = await session.get(AgentAction, action_id, populate_existing=True)
     if action is None:
         raise HTTPException(404, "change not found")

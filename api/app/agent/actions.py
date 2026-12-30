@@ -19,7 +19,7 @@ from fnmatch import fnmatch
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.core import BUILDERS, Tool, ToolContext, ToolError, as_text
@@ -241,13 +241,18 @@ async def request_undo(session: AsyncSession, action: Any, user_id: Any) -> None
 
 
 async def claim(session: AsyncSession) -> Any:
-    """The next approved change or undo for this agent process (SKIP LOCKED: several agent
-    replicas never take the same one). Commits."""
+    """The next approved change or undo for this agent process (SKIP LOCKED, and marked as taken:
+    several agent replicas never take the same one). Commits."""
     from app.models import AgentAction
 
     action = await session.scalar(
         select(AgentAction)
-        .where(AgentAction.status.in_(("approved", "undoing")))
+        .where(
+            or_(
+                AgentAction.status == "approved",
+                and_(AgentAction.status == "undoing", AgentAction.undone_at.is_(None)),
+            )
+        )
         .order_by(AgentAction.decided_at.nulls_last(), AgentAction.created_at)
         .limit(1)
         .with_for_update(skip_locked=True, of=AgentAction)
@@ -256,6 +261,8 @@ async def claim(session: AsyncSession) -> Any:
         return None
     if action.status == "approved":
         action.status = "running"
+    else:
+        action.undone_at = datetime.now(UTC)  # taken; undo() sets the real time when it's done
     await session.commit()
     return action
 
@@ -269,8 +276,9 @@ async def perform(session: AsyncSession, settings: Any, action: Any, transports:
 
 
 async def reap(session: AsyncSession, older_than_seconds: int) -> int:
-    """Changes left "running" by an agent process that died: mark them failed (they may or may
-    not have been made, so say so)."""
+    """Changes and undos an agent process left half done when it died. A change is marked failed
+    and an undo goes back to "done", so it can be tried again. Either may have reached the target
+    system, so say so."""
     from app.models import AgentAction
 
     cutoff = datetime.now(UTC) - timedelta(seconds=older_than_seconds)
@@ -285,8 +293,18 @@ async def reap(session: AsyncSession, older_than_seconds: int) -> int:
         action.status, action.finished_at = "failed", datetime.now(UTC)
         action.error = "the agent stopped while making this change; check the target system"
         await _event(session, action, action.decided_by_id, "failed")
+    undos = (
+        await session.scalars(
+            select(AgentAction).where(
+                AgentAction.status == "undoing", AgentAction.undone_at < cutoff
+            )
+        )
+    ).all()
+    for action in undos:
+        action.status, action.undone_at, action.undone_by_id = "done", None, None
+        action.error = "the agent stopped while undoing this change; check the target system"
     await session.commit()
-    return len(stale)
+    return len(stale) + len(undos)
 
 
 async def _client(session: AsyncSession, settings: Any, action: Any, transports: dict | None):
@@ -343,7 +361,8 @@ async def undo(session: AsyncSession, settings: Any, action: Any, transports: di
             client, conn.config, dict(action.payload), action.result or {}
         )
     except (ToolError, ActionError) as exc:
-        action.status, action.error, action.undone_by_id = "done", f"undo failed: {exc}", None
+        action.status, action.error = "done", f"undo failed: {exc}"
+        action.undone_by_id = action.undone_at = None
         await session.commit()
         return
     finally:
