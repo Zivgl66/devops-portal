@@ -594,7 +594,8 @@ async def remove_comment(
 ) -> None:
     """For something posted by mistake, such as a password. The timeline keeps a note that
     a comment was removed, but not its text."""
-    comment = await session.get(Comment, comment_id)
+    # locked: if two people remove it at once, the second is told that it's gone
+    comment = await session.get(Comment, comment_id, with_for_update={"of": Comment})
     hidden = comment is not None and comment.internal and not is_team(user)
     if comment is None or comment.ticket_id != ticket.id or hidden:
         raise TicketError(404, "comment not found")

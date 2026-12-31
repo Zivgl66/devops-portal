@@ -765,7 +765,7 @@ async def remove_attachment(
 ) -> TicketDetail:
     """Take back a file: it's deleted from the storage too."""
     ticket = await _load(session, _number(ref), user)
-    attachment = await session.get(Attachment, attachment_id)
+    attachment = await session.get(Attachment, attachment_id, with_for_update={"of": Attachment})
     if attachment is None or attachment.ticket_id != ticket.id:
         raise HTTPException(404, "attachment not found")
     if not svc.can_remove(user, attachment.uploaded_by_id):
